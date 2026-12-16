@@ -234,13 +234,18 @@ fn starts_list_item(row: &[usize], lines: &[TextLine]) -> bool {
     row.iter().filter_map(|i| lines.get(*i)).map(|l| l.text.trim_start()).find(|t| !t.is_empty()).is_some_and(opens_with_marker)
 }
 
-/// BailanCraft: `line` starts where `prev` ends, on the same baseline, to a hundredth of the size.
-/// A paragraph dragged against another lands near it, not on its pen position; a producer that
-/// writes each run of a row as its own text object (PDFium) puts the next run exactly there.
+/// BailanCraft: `line` starts where `prev` ends, on the same baseline, to a hundredth of the size,
+/// and both are placed as PDFium writes each run of a row: its own text object at the origin of
+/// its own `cm` (a text matrix with no offset). A paragraph dragged against another can land on
+/// its pen position too, but it is moved inside its text object (`Td`, `Ts`, `TJ`), and stays its
+/// own label.
 fn continues_exactly(prev: &TextLine, line: &TextLine, gap: f64) -> bool {
     let tolerance = prev.size.min(line.size) * 0.01;
     let (a, b) = (&prev.origin.state, &line.origin.state);
-    gap.abs() <= tolerance
+    let at_cm_origin = |l: &TextLine| l.origin.tm[4].abs() < 1e-3 && l.origin.tm[5].abs() < 1e-3 && l.origin.state.rise.abs() < 1e-6;
+    at_cm_origin(prev)
+        && at_cm_origin(line)
+        && gap.abs() <= tolerance
         && (prev.frame_origin().1 - line.frame_origin().1).abs() <= tolerance
         // Spacing that can be seen keeps runs apart, as it does when they touch.
         && (a.char_spacing - b.char_spacing).abs() < 1e-3
