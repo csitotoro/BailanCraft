@@ -194,6 +194,9 @@ use workflows::ocr_ui;
 use workflows::ocr_verify;
 use workflows::optimize_ui;
 use workflows::print_ui;
+// BailanCraft: the Quick Tools window (`--quick-tools`) and the jobs it starts (`--quick-task`).
+pub use workflows::quick_sheet::QUICK_PREFS_KEY;
+pub use workflows::quick_tools::{QuickTask, WINDOW_ICON_PNG as QUICK_TOOLS_ICON_PNG};
 use workflows::scan_clean_ui;
 use workflows::web_print;
 
@@ -504,6 +507,16 @@ pub struct PdfCraftApp {
     /// Pick these files instead of showing a picker (tests and automation).
     #[cfg(not(target_arch = "wasm32"))]
     pub pick_override: Option<Vec<String>>,
+    /// BailanCraft: show the Quick Tools window instead of documents (`--quick-tools`).
+    pub(crate) quick_tools: bool,
+    /// BailanCraft: the Quick Tools job waiting for its PDF to open (`--quick-task`).
+    pub(crate) quick_task: Option<QuickTask>,
+    /// BailanCraft: record the BailanCraft launches Quick Tools asks for instead of starting them (tests).
+    pub quick_launches: Option<Vec<Vec<String>>>,
+    /// BailanCraft: the Quick Tools job finishing in its window, from settings to result.
+    pub(crate) quick_sheet: Option<workflows::quick_sheet::Sheet>,
+    /// BailanCraft: the settings those jobs keep (quick-tools.ron).
+    pub(crate) quick_prefs: workflows::quick_jobs::QuickPrefs,
     /// Write exported files (split) here instead of asking (tests and automation).
     pub export_dir_override: Option<String>,
     /// Split dialog settings.

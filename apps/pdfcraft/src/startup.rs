@@ -9,6 +9,10 @@ pub(super) struct Arguments {
     pub create_images: bool,
     pub new_window: bool,
     pub two_paged: bool,
+    /// BailanCraft: show the Quick Tools window (`--quick-tools`).
+    pub quick_tools: bool,
+    /// BailanCraft: open the files for this Quick Tools job (`--quick-task <job>`).
+    pub quick_task: Option<String>,
     pub version: bool,
     pub help: bool,
 }
@@ -16,6 +20,8 @@ pub(super) struct Arguments {
 impl Arguments {
     pub fn may_hand_off(&self) -> bool {
         !self.new_window && !self.files.is_empty() && self.options.is_empty() && self.control_file.is_none() && !self.create_images && !self.two_paged
+            && !self.quick_tools
+            && self.quick_task.is_none()
     }
 
     pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
@@ -33,6 +39,8 @@ impl Arguments {
                 }
                 "--control" => parsed.control_file = args.next(),
                 "--create-images" => parsed.create_images = true,
+                "--quick-tools" => parsed.quick_tools = true,
+                "--quick-task" => parsed.quick_task = args.next(),
                 "--new-window" => parsed.new_window = true,
                 "--two-paged" => parsed.two_paged = true,
                 flag if flag.starts_with("--two-paged=") => {
@@ -93,6 +101,19 @@ mod tests {
         ] {
             assert!(!parse(args).may_hand_off());
         }
+    }
+
+    /// BailanCraft: the Quick Tools window and the jobs it starts are flags, not view options:
+    /// neither swallows a file name as its value, and neither hands its files to a running window.
+    #[test]
+    fn quick_tools_flags_keep_their_files_and_their_own_window() {
+        let window = parse(&["--quick-tools"]);
+        assert!(window.quick_tools && window.options.is_empty() && window.files.is_empty());
+        let job = parse(&["--new-window", "--quick-task", "text-watermark", "a.pdf"]);
+        assert_eq!(job.quick_task.as_deref(), Some("text-watermark"));
+        assert_eq!(job.files, ["a.pdf"]);
+        assert!(job.options.is_empty());
+        assert!(!job.may_hand_off() && !parse(&["--quick-task", "combine", "a.pdf", "b.pdf"]).may_hand_off());
     }
 
     #[test]

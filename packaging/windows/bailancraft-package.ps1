@@ -138,7 +138,7 @@ $Msi = Join-Path $Dist "bailancraft-$Version-windows-x64.msi"
 Invoke-Native 'wix build' {
   & $Wix build (Join-Path $PSScriptRoot 'bailancraft.wxs') (Join-Path $PSScriptRoot 'bailancraft-ui.wxs') -arch x64 `
     -d "Version=$MsiVersion" -d "Manufacturer=$Manufacturer" -d "BinDir=$Stage" -d "ModelsDir=$Models" -d "TesseractDir=$Tess" `
-    -d "IconPath=$(Join-Path $Root 'assets\app-icon\pdfcraft.ico')" -d "DocsDir=$Docs" -d "HasCraftFontLicences=$HasCraftFontLicences" `
+    -d "IconPath=$(Join-Path $Root 'assets\app-icon\pdfcraft.ico')" -d "QuickToolsIconPath=$(Join-Path $Root 'assets\quick-tools\quick-tools.ico')" -d "DocsDir=$Docs" -d "HasCraftFontLicences=$HasCraftFontLicences" `
     -o $Msi
 }
 Remove-Item -Force -ErrorAction SilentlyContinue ([IO.Path]::ChangeExtension($Msi, '.wixpdb'))

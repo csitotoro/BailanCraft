@@ -126,15 +126,21 @@ fn opengl_is_the_fallback_unless_a_renderer_was_chosen() {
     assert!(!retry_with_gl(RendererChoice::Wgpu, false));
     assert!(!retry_with_gl(RendererChoice::Gl, false));
     // Each run states its renderer rather than relying on eframe's default.
-    assert_eq!(native_options(false, false, eframe::Renderer::Wgpu).renderer, eframe::Renderer::Wgpu);
-    assert_eq!(native_options(false, false, eframe::Renderer::Glow).renderer, eframe::Renderer::Glow);
+    assert_eq!(native_options(false, false, eframe::Renderer::Wgpu, false).renderer, eframe::Renderer::Wgpu);
+    assert_eq!(native_options(false, false, eframe::Renderer::Glow, false).renderer, eframe::Renderer::Glow);
 }
 
 #[test]
 fn the_desktop_frame_is_turned_off_only_when_the_app_draws_one() {
     use super::native_options;
-    assert_eq!(native_options(false, false, eframe::Renderer::Glow).viewport.decorations, None);
-    assert_eq!(native_options(false, true, eframe::Renderer::Glow).viewport.decorations, Some(false));
+    assert_eq!(native_options(false, false, eframe::Renderer::Glow, false).viewport.decorations, None);
+    assert_eq!(native_options(false, true, eframe::Renderer::Glow, false).viewport.decorations, Some(false));
+    // BailanCraft: the Quick Tools window has no tab strip to draw a frame in: the desktop's
+    // frame stays, and the window is small, with its place kept apart from BailanCraft's.
+    let quick = native_options(false, true, eframe::Renderer::Glow, true);
+    assert_eq!(quick.viewport.decorations, None);
+    assert_eq!(quick.viewport.inner_size, Some(egui::vec2(780.0, 640.0)));
+    assert!(quick.persistence_path.is_none_or(|p| p.ends_with("quick-tools.ron")));
 }
 
 #[test]
@@ -315,7 +321,7 @@ fn a_gpu_error_while_a_window_is_set_up_is_returned_not_a_panic() {
     // than the device allows.
     use eframe::wgpu;
     let _gpu = gpu();
-    let native = super::native_options(false, false, eframe::Renderer::Wgpu);
+    let native = super::native_options(false, false, eframe::Renderer::Wgpu, false);
     let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &native.wgpu_options.wgpu_setup else { panic!("default setup creates its own instance") };
     let instance = pollster::block_on(native.wgpu_options.wgpu_setup.new_instance());
     let options = wgpu::RequestAdapterOptions { power_preference: setup.power_preference, ..Default::default() };
@@ -376,7 +382,7 @@ fn vendor_provenance_egui_wgpu_catch_errors_identity() {
 fn pipeline_creation_error_is_returned_and_device_remains_usable() {
     use eframe::{egui_wgpu, wgpu};
     let _gpu = gpu();
-    let mut native = super::native_options(false, false, eframe::Renderer::Wgpu);
+    let mut native = super::native_options(false, false, eframe::Renderer::Wgpu, false);
     let egui_wgpu::WgpuSetup::CreateNew(setup) = &native.wgpu_options.wgpu_setup else { panic!("default setup creates its own instance") };
     let instance = pollster::block_on(native.wgpu_options.wgpu_setup.new_instance());
     let options = wgpu::RequestAdapterOptions { power_preference: setup.power_preference, ..Default::default() };

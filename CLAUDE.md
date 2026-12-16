@@ -111,6 +111,25 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
 - Six upstream update-flow tests are still `#[ignore]`d (written for the PdfCraft feed and
   wording); `an_unsigned_copy_offers_the_release_installer` covers the fork's flow.
 
+## Quick Tools
+- `BailanCraft.exe --quick-tools` (Start menu and desktop shortcut "BailanCraft Quick Tools",
+  icon `assets/quick-tools/quick-tools.ico`) shows `ui-egui/src/workflows/quick_tools.rs`: sixteen
+  jobs with original colour icons (`assets/quick-tools/*.svg`, no `<text>`: the SVG loader has
+  no fonts). A job picks its files, or takes files dropped on it, and starts
+  `BailanCraft.exe --new-window --quick-task <job> <files>`, which opens them and runs the job's
+  commands once the PDF is showing (`poll_quick_task`). The window reads app.ron
+  (`main_settings`) but never writes it, keeps its own place in quick-tools.ron, and takes no
+  part in single-instance hand-off. Its Thai strings sit in `i18n::bailancraft_thai` (used only
+  where craft-i18n has none). Regenerate the .ico/.png with packaging/bailancraft-icons.ps1.
+- Six jobs carry a green lightning badge and finish in the window itself
+  (`QuickTask::finishes_here`: combine, split, images to PDF, PDF to images, OCR, reduce file
+  size): a short settings page (`workflows/quick_sheet.rs`), then the engine alone on a worker
+  thread (`workflows/quick_jobs.rs`, cancellable). Results go beside the first file, named after
+  it in the app's language ("{name} (combined).pdf"); a taken name gets " (2)" via `create_new`,
+  so nothing is overwritten and the sources are never changed. Split and PDF to images write a new
+  folder. "Use these settings next time" (not for combine/images, whose order must be seen) is kept
+  in quick-tools.ron (`QUICK_PREFS_KEY`); "Fine-tune in BailanCraft" falls back to `--quick-task`.
+
 ## Updates (unsigned builds)
 - craft-update self-installs only when this exe and the new one carry the same Authenticode
   publisher. Until releases are signed, `ui-egui/src/platform/manual_update.rs` takes over for an

@@ -18,7 +18,7 @@ use crate::canvas::{Fit, PageLayout};
 use crate::theme::ThemePreference;
 use crate::{PdfCraftApp, RightPanel};
 
-pub(super) mod tab_context;
+pub(crate) mod tab_context; // BailanCraft: Quick Tools reveals its results too.
 
 /// The app's name in the menus the layouts write (About, Hide, Quit).
 pub(crate) const APP_NAME: &str = pdfcraft_engine::brand::NAME;

@@ -64,6 +64,14 @@ try {
         $p = Join-Path $Tmp "app-$s.png"; Render $Svg $s $p; $p
     }
     Write-Ico (Join-Path $Dir 'pdfcraft.ico') $pngs
+    # The Quick Tools shortcut and window: assets/quick-tools/quick-tools.svg.
+    $QuickDir = Join-Path $Root 'assets\quick-tools'
+    $QuickSvg = Join-Path $QuickDir 'quick-tools.svg'
+    Render $QuickSvg 256 (Join-Path $QuickDir 'quick-tools-256.png')
+    $quick = foreach ($s in 256, 128, 64, 48, 40, 32, 24, 20, 16) {
+        $p = Join-Path $Tmp "quick-$s.png"; Render $QuickSvg $s $p; $p
+    }
+    Write-Ico (Join-Path $QuickDir 'quick-tools.ico') $quick
     Write-Output 'icons regenerated'
 } finally {
     Remove-Item -Recurse -Force $Tmp

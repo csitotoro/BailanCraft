@@ -540,7 +540,100 @@ pub fn key_name(s: &str) -> &str {
 
 /// Translate an English UI string; unknown strings come back unchanged.
 pub fn tr(lang: Lang, s: &str) -> &str {
+    // BailanCraft: strings of the fork's own windows, which the shared catalogs don't have.
+    if lang.code() == "th"
+        && !has(lang, s)
+        && let Some(thai) = bailancraft_thai(s)
+    {
+        return thai;
+    }
     branded(lang.i18n().t(lang.lang, s))
+}
+
+/// BailanCraft: Thai for the fork's own interface (Quick Tools). The shared catalogs (craft-i18n)
+/// come first; these fill in what they don't have.
+fn bailancraft_thai(s: &str) -> Option<&'static str> {
+    Some(match s {
+        "BailanCraft Quick Tools" => "BailanCraft เครื่องมือด่วน",
+        "Pages and files" => "จัดการหน้าและไฟล์",
+        "Add to the document" => "ใส่ลงบนเอกสาร",
+        "Convert" => "แปลงไฟล์",
+        "Forms, security and information" => "ฟอร์ม ความปลอดภัย และข้อมูล",
+        "Combine PDFs" => "รวมไฟล์ PDF",
+        "Split or reorder pages" => "แยก/จัดเรียงหน้า",
+        "Rotate or crop pages" => "หมุน/ครอปหน้า",
+        "Several pages per sheet" => "หลายหน้าต่อแผ่น",
+        "Header and footer" => "หัว/ท้ายกระดาษ",
+        "Text watermark" => "ลายน้ำข้อความ",
+        "Image watermark" => "ลายน้ำรูปภาพ",
+        "Thai stamps" => "ตรายางภาษาไทย",
+        "Images to PDF" => "รูปภาพเป็น PDF",
+        "PDF to images" => "PDF เป็นรูปภาพ",
+        "Thai OCR" => "OCR ภาษาไทย",
+        "Reduce file size" => "ลดขนาดไฟล์",
+        "Create or edit form fields" => "สร้าง/แก้ช่องฟอร์ม",
+        "Fill & Sign" => "กรอกและเซ็น",
+        "Add or remove a password" => "ใส่/ถอดรหัสผ่าน",
+        "Document information" => "ข้อมูลเอกสาร",
+        "Click a tool, then choose a file. Or drop files on a tool." => "กดปุ่มแล้วเลือกไฟล์ หรือลากไฟล์มาวางบนปุ่ม",
+        "Open BailanCraft" => "เปิด BailanCraft",
+        "Images" => "รูปภาพ",
+        "Choose a PDF for this tool" => "เลือกไฟล์ PDF สำหรับเครื่องมือนี้",
+        "Choose images for this tool" => "เลือกไฟล์รูปภาพสำหรับเครื่องมือนี้",
+        "Drop the files on one of the tools" => "วางไฟล์บนปุ่มเครื่องมือที่ต้องการ",
+        "Couldn't start BailanCraft: {e}" => "เปิด BailanCraft ไม่ได้: {e}",
+        // Quick Tools jobs that finish in its window (workflows/quick_sheet.rs).
+        "Finishes in this window" => "ทำเสร็จในหน้าต่างนี้",
+        "Finish or go back from this job first" => "ทำงานนี้ให้เสร็จหรือกดย้อนกลับก่อน",
+        "{name} (combined).pdf" => "{name} (รวม).pdf",
+        "{name} (split)" => "{name} (แยกไฟล์)",
+        "{name} (images)" => "{name} (รูปภาพ)",
+        "{name} (compressed).pdf" => "{name} (ย่อขนาด).pdf",
+        "Add at least two files to combine" => "เพิ่มไฟล์อย่างน้อยสองไฟล์เพื่อรวม",
+        "Add a file first" => "เพิ่มไฟล์ก่อน",
+        "Type a name without \\ / : * ? \" < > |" => "ตั้งชื่อโดยไม่ใช้ \\ / : * ? \" < > |",
+        "Choose a folder to save in" => "เลือกโฟลเดอร์ที่จะบันทึก",
+        "{n} files" => "{n} ไฟล์",
+        "Working…" => "กำลังทำงาน…",
+        "{done} of {total}" => "{done} จาก {total}",
+        "Couldn't finish the job: {e}" => "ทำงานไม่สำเร็จ: {e}",
+        "Fine-tune in BailanCraft" => "ปรับละเอียดใน BailanCraft",
+        "Order of the files" => "ลำดับไฟล์",
+        "Add files" => "เพิ่มไฟล์",
+        "How to split" => "วิธีแยก",
+        "One page per file" => "ไฟล์ละหนึ่งหน้า",
+        "Files of" => "ไฟล์ละ",
+        "Each top-level bookmark" => "ตามบุ๊กมาร์กระดับบนสุด",
+        "150 dpi (screen)" => "150 dpi (ดูบนจอ)",
+        "300 dpi (print)" => "300 dpi (สำหรับพิมพ์)",
+        "How small" => "ระดับการย่อ",
+        "Smallest" => "เล็กที่สุด",
+        "For e-mail" => "สำหรับส่งอีเมล",
+        "Balanced" => "สมดุล",
+        "For everyday use" => "ใช้งานทั่วไป",
+        "High quality" => "คุณภาพสูง",
+        "For printing" => "สำหรับพิมพ์",
+        "New folder name" => "ชื่อโฟลเดอร์ใหม่",
+        "Save as" => "บันทึกเป็น",
+        "Save in" => "บันทึกไว้ที่",
+        "Change folder" => "เปลี่ยนโฟลเดอร์",
+        "The original files are not changed." => "ไฟล์ต้นฉบับไม่ถูกแก้ไข",
+        "Use these settings next time without asking" => "ครั้งต่อไปใช้ค่านี้เลย ไม่ต้องถาม",
+        "Combine {n} files" => "รวม {n} ไฟล์",
+        "Make the PDF" => "สร้าง PDF",
+        "Save the images" => "บันทึกรูปภาพ",
+        "Reduce" => "ลดขนาด",
+        "{before} → {after} ({pct}% smaller)" => "{before} → {after} (เล็กลง {pct}%)",
+        "Nothing to reduce" => "ย่อขนาดเพิ่มไม่ได้",
+        "No text found" => "ไม่พบข้อความ",
+        "No words were recognized, so no copy was saved." => "ไม่พบคำที่อ่านได้ จึงไม่ได้บันทึกสำเนา",
+        "Already has text" => "มีข้อความอยู่แล้ว",
+        "Every page of this PDF already has text, so no copy was saved." => "ทุกหน้าของไฟล์นี้มีข้อความอยู่แล้ว จึงไม่ได้บันทึกสำเนา",
+        "Ask for settings next time" => "ครั้งต่อไปให้ถามค่าก่อน",
+        "Do another job" => "ทำงานอื่นต่อ",
+        "Open in BailanCraft" => "เปิดใน BailanCraft",
+        _ => return None,
+    })
 }
 
 /// `text` with the upstream product name replaced by BailanCraft's (`engine::brand`), so every

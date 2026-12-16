@@ -66,6 +66,7 @@ mod preferences_layout;
 mod prepare;
 mod print;
 mod protect;
+mod quick_tools;
 mod reading_colors;
 mod recent_files;
 mod recovery;

@@ -1,0 +1,13 @@
+BailanCraft Quick Tools icons (the *.svg files in this directory, and quick-tools.ico and
+quick-tools-256.png rendered from quick-tools.svg): sixteen colour icons for the jobs of the
+Quick Tools window, and the window's own icon.
+
+Original artwork made for BailanCraft (no third-party material). Licensed like the rest of
+BailanCraft and PdfCraft, under either of
+
+  * Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+  * MIT license (https://opensource.org/licenses/MIT)
+
+at your option.
+
+Regenerate quick-tools.ico and quick-tools-256.png with packaging/bailancraft-icons.ps1.

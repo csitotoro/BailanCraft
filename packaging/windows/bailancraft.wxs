@@ -16,6 +16,7 @@
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="BailancraftIcon.ico" SourceFile="$(var.IconPath)" />
+    <Icon Id="BailancraftQuickToolsIcon.ico" SourceFile="$(var.QuickToolsIconPath)" />
     <Property Id="ARPPRODUCTICON" Value="BailancraftIcon.ico" />
     <Property Id="ARPCOMMENTS" Value="PDF reader and editor with Thai support, based on PdfCraft (MIT OR Apache-2.0)" />
 
@@ -82,6 +83,16 @@
       <Component Id="BailancraftDesktopShortcut" Directory="DesktopFolder" Guid="8ADCADD9-E007-4A26-BF0F-31A140E93E56" Condition="INSTALLDESKTOPSHORTCUT = 1">
         <Shortcut Id="DesktopShortcut" Name="BailanCraft" Description="BailanCraft PDF workbench" Target="[#BailancraftExe]" WorkingDirectory="INSTALLFOLDER" Icon="BailancraftIcon.ico" IconIndex="0" />
         <RegistryValue Root="HKLM" Key="Software\BailanCraft\Shortcuts" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <!-- Quick Tools (the quick-tools switch): sixteen everyday jobs in a small window of their own; beside
+           BailanCraft in the Start menu, and on the desktop with its desktop shortcut. -->
+      <Component Id="BailancraftQuickToolsStartMenuShortcut" Directory="ProgramMenuFolder" Guid="0B7C2E4A-6D1F-4C38-9A52-3E8F1D6B7C90">
+        <Shortcut Id="QuickToolsStartMenuShortcut" Name="BailanCraft Quick Tools" Description="Combine, split, watermark, OCR and other everyday PDF jobs" Target="[#BailancraftExe]" Arguments="--quick-tools" WorkingDirectory="INSTALLFOLDER" Icon="BailancraftQuickToolsIcon.ico" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="Software\BailanCraft\Shortcuts" Name="QuickToolsStartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="BailancraftQuickToolsDesktopShortcut" Directory="DesktopFolder" Guid="5E2A9C71-3B84-4F0D-8C16-A7D49E2F6B35" Condition="INSTALLDESKTOPSHORTCUT = 1">
+        <Shortcut Id="QuickToolsDesktopShortcut" Name="BailanCraft Quick Tools" Description="Combine, split, watermark, OCR and other everyday PDF jobs" Target="[#BailancraftExe]" Arguments="--quick-tools" WorkingDirectory="INSTALLFOLDER" Icon="BailancraftQuickToolsIcon.ico" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="Software\BailanCraft\Shortcuts" Name="QuickToolsDesktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>
 
       <!-- "Edit with BailanCraft" on PDF files, whichever app is .pdf's default. -->

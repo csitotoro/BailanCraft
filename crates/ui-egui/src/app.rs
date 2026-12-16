@@ -191,6 +191,11 @@ impl PdfCraftApp {
             pickers: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pick_override: None,
+            quick_tools: false,
+            quick_task: None,
+            quick_launches: None,
+            quick_sheet: None,
+            quick_prefs: Default::default(),
             export_dir_override: None,
             split_draft: SplitDraft::default(),
             extract_draft: ExtractDraft::default(),
@@ -440,6 +445,13 @@ impl eframe::App for PdfCraftApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        // BailanCraft: the Quick Tools window reads BailanCraft's settings and never writes them,
+        // so it can't put back what an open BailanCraft has changed since. Its own file
+        // (quick-tools.ron) keeps the settings of the jobs that finish in it.
+        if self.quick_tools {
+            storage.set_string(crate::QUICK_PREFS_KEY, self.quick_prefs_json());
+            return;
+        }
         // eframe has just stored the window as it is now: not while it is minimized.
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -495,6 +507,19 @@ impl eframe::App for PdfCraftApp {
         self.scroll_speed.set_line_speed(ctx);
         // Motion reads this frame's wheel input, so it begins in `ui`, in a known UI phase:
         // `logic` also runs alone while hidden, where the input events and time are stale.
+        // BailanCraft: the Quick Tools window has no documents. Its drop goes to the job under the
+        // pointer (`quick_tools::show`), so it is not taken here.
+        if self.quick_tools {
+            if let Some(mut control) = self.control.take() {
+                control.tick(ctx, self);
+                self.control = Some(control);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.process_picked();
+            return;
+        }
+        // BailanCraft: a Quick Tools job runs once its PDF has opened.
+        self.poll_quick_task();
         // Before taking this frame's drop: the grid must be drawn once with the pointer where
         // the files were let go before the gap is read.
         self.finish_grid_drop(ctx);
@@ -657,6 +682,24 @@ impl eframe::App for PdfCraftApp {
         self.motion.begin_pass(&ctx, self.animation_effects);
         // One-time 0.36 -> 0.37 panel persistence migration, before any panel stores or reads state.
         migrate_panel_state(ui);
+        // BailanCraft: the Quick Tools window fills the app's window; notices still show above it.
+        if self.quick_tools {
+            let title = tl!("BailanCraft Quick Tools");
+            if self.window_title != title {
+                self.window_title = title.to_string();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.window_title.clone()));
+            }
+            ctx.accesskit_node_builder(egui::accesskit_root_id(), |root| root.set_label(title));
+            self.poll_quick_job(&ctx);
+            workflows::quick_tools::show(self, ui);
+            self.show_progress(&ctx);
+            widgets::toast(self, &ctx);
+            if let Some(mut control) = self.control.take() {
+                control.finish_frame(&ctx, self);
+                self.control = Some(control);
+            }
+            return;
+        }
         for view in &mut self.views {
             view.begin_render_frame();
         }
