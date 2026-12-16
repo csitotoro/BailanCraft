@@ -352,6 +352,26 @@ impl Session {
         self.write_new(&out)
     }
 
+    /// BailanCraft: [`Self::extract`] leaving the bookmarks behind (Quick Tools, "Keep
+    /// bookmarks" off). The copy opens without the bookmarks panel the source may ask for.
+    pub fn extract_without_bookmarks(&self, id: DocId, pages: &[usize]) -> Result<Arc<Vec<u8>>, EditError> {
+        let src = self.cos(id)?;
+        if src.permissions().is_some_and(|p| !p.assemble()) {
+            return Err(EditError::NotPermitted("extracting pages"));
+        }
+        let mut out = pdfcraft_organize::extract_pages(src, pages)?;
+        if let Some(root) = out.root() {
+            out.update_dict(root, |catalog| {
+                catalog.remove(b"Outlines");
+                if catalog.get(b"PageMode").and_then(|m| m.as_name()) == Some(b"UseOutlines".as_slice()) {
+                    catalog.remove(b"PageMode");
+                }
+            })
+            .map_err(|e| EditError::Write(e.to_string()))?;
+        }
+        self.write_new(&out)
+    }
+
     /// Split the document into several new PDFs.
     pub fn split(&self, id: DocId, by: &pdfcraft_organize::SplitBy) -> Result<Vec<SplitPart>, EditError> {
         let src = self.cos(id)?;

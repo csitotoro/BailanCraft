@@ -127,7 +127,10 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   thread (`workflows/quick_jobs.rs`, cancellable). Results go beside the first file, named after
   it in the app's language ("{name} (combined).pdf"); a taken name gets " (2)" via `create_new`,
   so nothing is overwritten and the sources are never changed. Split and PDF to images write a new
-  folder. "Use these settings next time" (not for combine/images, whose order must be seen) is kept
+  folder. "Split or reorder pages" also extracts, reorders or deletes the pages typed
+  (`quick_jobs::parse_pages`: "1, 3-5, 6-", odd/even/last/reverse and their Thai words, Thai digits)
+  into a new PDF, optionally keeping bookmarks, saving the other pages, one file per page, and
+  opening the result; these always ask for their pages. "Use these settings next time" (not for combine/images, whose order must be seen) is kept
   in quick-tools.ron (`QUICK_PREFS_KEY`); "Fine-tune in BailanCraft" falls back to `--quick-task`.
 
 ## Updates (unsigned builds)

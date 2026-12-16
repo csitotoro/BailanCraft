@@ -145,7 +145,9 @@ fn a_job_marked_to_finish_here_asks_its_settings_and_saves_beside_the_file() {
     h.get_by_label("2. Split or reorder pages").click();
     support::wait_until(&mut h, "the settings", |app| app.quick_job_stage().as_deref() == Some("settings"));
     h.run_steps(2);
-    h.get_by_label("How to split");
+    h.get_by_label("What to do");
+    h.get_by_label("Split into several files").click();
+    h.run_steps(2);
     h.get_by_label("Split").click();
     finished(&mut h);
     let folder = h.state().quick_job_saved().unwrap();
@@ -187,6 +189,10 @@ fn a_remembered_job_starts_without_asking_until_told_otherwise() {
     h.state_mut().pick_override = Some(vec![file.to_string_lossy().into_owned()]);
     h.get_by_label("2. Split or reorder pages").click();
     support::wait_until(&mut h, "the settings", |app| app.quick_job_stage().as_deref() == Some("settings"));
+    h.run_steps(2);
+    // Extract needs its pages each time: only splitting may start without asking.
+    assert!(h.query_by_label("Use these settings next time without asking").is_none());
+    h.get_by_label("Split into several files").click();
     h.run_steps(2);
     h.get_by_label("Use these settings next time without asking").click();
     h.run_steps(1);
@@ -285,4 +291,104 @@ fn the_settings_speak_thai() {
     h.get_by_label("ทำเสร็จในหน้าต่างนี้");
     assert!(h.state().quick_job_files().len() == 1);
     assert_eq!(h.state().quick_job_saved(), None);
+}
+
+/// Select all in the field labelled `label` and type `text` instead.
+fn retype(h: &mut Harness<'static, PdfCraftApp>, label: &str, text: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(1);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    h.get_by_label(label).type_text(text);
+    h.run_steps(2);
+}
+
+#[test]
+fn extract_saves_the_pages_typed_and_opens_them() {
+    let mut h = launcher("en");
+    let file = fixture_file("extract");
+    h.state_mut().pick_override = Some(vec![file.to_string_lossy().into_owned()]);
+    h.get_by_label("2. Split or reorder pages").click();
+    support::wait_until(&mut h, "the settings", |app| app.quick_job_stage().as_deref() == Some("settings"));
+    h.run_steps(2);
+    // Extract is first, with the pages to type and what they give.
+    retype(&mut h, "Pages", "2");
+    h.get_by_label("Keep bookmarks");
+    h.get_by_label("Extract pages").click();
+    finished(&mut h);
+    let saved = h.state().quick_job_saved().unwrap();
+    assert_eq!(saved, file.with_file_name("extract (pages 2).pdf"));
+    assert_eq!(pages_in(&saved), 1);
+    // "Open the new PDF in BailanCraft" is on: the copy opens in a window of its own.
+    let launched = h.state().quick_launches.clone().unwrap_or_default();
+    assert_eq!(launched, [vec!["--new-window".to_string(), saved.to_string_lossy().into_owned()]]);
+    assert_eq!(std::fs::read(&file).unwrap(), FIXTURE, "the source is left alone");
+}
+
+#[test]
+fn pages_that_cannot_be_used_are_refused_before_the_job_starts() {
+    let mut h = launcher("en");
+    let file = fixture_file("refused-pages");
+    h.state_mut().pick_override = Some(vec![file.to_string_lossy().into_owned()]);
+    h.get_by_label("2. Split or reorder pages").click();
+    support::wait_until(&mut h, "the settings", |app| app.quick_job_stage().as_deref() == Some("settings"));
+    h.run_steps(2);
+    retype(&mut h, "Pages", "5");
+    h.get_by_label("Extract pages").click();
+    h.run_steps(2);
+    assert_eq!(h.state().quick_job_stage().as_deref(), Some("settings"));
+    assert!(!h.query_all_by_label("This file has 2 pages: 5").collect::<Vec<_>>().is_empty());
+
+    h.get_by_label("Delete pages").click();
+    h.run_steps(2);
+    retype(&mut h, "Pages", "1-2");
+    h.get_all_by_label("Delete pages").last().unwrap().click();
+    h.run_steps(2);
+    assert_eq!(h.state().quick_job_stage().as_deref(), Some("settings"));
+    assert!(!h.query_all_by_label("Keep at least one page").collect::<Vec<_>>().is_empty());
+    assert!(std::fs::read_dir(file.parent().unwrap()).unwrap().count() == 1, "nothing was written");
+}
+
+#[test]
+fn reorder_puts_the_pages_in_the_order_typed() {
+    let mut h = launcher("en");
+    let file = fixture_file("reorder");
+    h.state_mut().pick_override = Some(vec![file.to_string_lossy().into_owned()]);
+    h.get_by_label("2. Split or reorder pages").click();
+    support::wait_until(&mut h, "the settings", |app| app.quick_job_stage().as_deref() == Some("settings"));
+    h.run_steps(2);
+    h.get_by_label("Put the pages in a new order").click();
+    h.run_steps(2);
+    retype(&mut h, "Order", "reverse");
+    h.get_by_label("Open the new PDF in BailanCraft").click();
+    h.run_steps(1);
+    h.get_by_label("Reorder").click();
+    finished(&mut h);
+    let saved = h.state().quick_job_saved().unwrap();
+    assert_eq!(saved, file.with_file_name("reorder (reordered).pdf"));
+    assert_eq!(pages_in(&saved), 2);
+    assert_eq!(h.state().quick_launches.as_deref(), Some(&[][..]), "not opened when turned off");
+}
+
+#[test]
+fn the_page_settings_speak_thai() {
+    if support::skip_without_catalogs("the_page_settings_speak_thai") {
+        return;
+    }
+    let mut h = launcher("th");
+    let file = fixture_file("thai-pages");
+    h.state_mut().pick_override = Some(vec![file.to_string_lossy().into_owned()]);
+    h.get_by_label("2. แยก/จัดเรียงหน้า").click();
+    support::wait_until(&mut h, "the settings", |app| app.quick_job_stage().as_deref() == Some("settings"));
+    h.run_steps(2);
+    h.get_by_label("ต้องการทำอะไร");
+    h.get_by_label("จัดเรียงหน้าใหม่");
+    h.get_by_label("แยกเป็นหลายไฟล์");
+    h.get_by_label("เก็บบุ๊กมาร์ก");
+    retype(&mut h, "หน้า", "คู่");
+    h.get_by_label("แยกหน้าออกมา").click();
+    finished(&mut h);
+    let saved = h.state().quick_job_saved().unwrap();
+    assert_eq!(saved, file.with_file_name("thai-pages (หน้า คู่).pdf"));
+    assert_eq!(pages_in(&saved), 1);
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{Color32, CornerRadius, Sense, Stroke, Vec2, vec2};
 
-use super::quick_jobs::{self, Failure, Job, Level, Outcome, Picture, Running, SplitMode};
+use super::quick_jobs::{self, Failure, Job, Level, Outcome, PageAction, PagesError, Picture, Running, SplitMode};
 use super::quick_tools::{Files, QuickTask};
 use crate::PdfCraftApp;
 use crate::theme::{self, Tokens};
@@ -29,6 +29,12 @@ pub(crate) struct Sheet {
     /// The name was typed and the folder chosen, rather than following the first file.
     pub name_typed: bool,
     pub folder_chosen: bool,
+    /// Split/reorder: the PDF's page count (`None` when it can't be read), and the pages typed
+    /// for extract, reorder and delete.
+    pub page_count: Option<usize>,
+    pub extract_pages: String,
+    pub reorder_pages: String,
+    pub delete_pages: String,
     pub stage: Stage,
 }
 
@@ -51,8 +57,20 @@ impl Sheet {
             problem: None,
             name_typed: false,
             folder_chosen: false,
+            page_count: None,
+            extract_pages: "1".into(),
+            reorder_pages: String::new(),
+            delete_pages: String::new(),
             stage: Stage::Settings,
         };
+        if task == QuickTask::Split
+            && let Some(first) = sheet.files.first()
+        {
+            sheet.page_count = quick_jobs::count_pages(first);
+            if let Some(n) = sheet.page_count.filter(|n| *n > 1) {
+                sheet.reorder_pages = format!("1-{n}");
+            }
+        }
         sheet.files_changed();
         sheet
     }
@@ -87,9 +105,135 @@ pub(crate) fn default_name(task: QuickTask, files: &[PathBuf]) -> String {
     }
 }
 
+/// The split/reorder job's result name, as set up now.
+fn page_name(sheet: &Sheet, prefs: &quick_jobs::QuickPrefs) -> String {
+    let stem = sheet.files.first().map(|f| quick_jobs::file_stem(f)).unwrap_or_else(|| "document".into());
+    let named = |template: &str| crate::i18n::fmt(template, &[("name", &stem)]);
+    match prefs.page_action {
+        PageAction::Split => named(tl!("{name} (split)")),
+        PageAction::Extract if prefs.one_file_each => named(tl!("{name} (pages)")),
+        PageAction::Extract => {
+            // The pages typed, as far as a file name can carry them.
+            let pages: String = sheet
+                .extract_pages
+                .trim()
+                .chars()
+                .map(|c| if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+                .take(40)
+                .collect();
+            if pages.is_empty() {
+                format!("{}.pdf", named(tl!("{name} (pages)")))
+            } else {
+                crate::i18n::fmt(tl!("{name} (pages {pages}).pdf"), &[("name", &stem), ("pages", pages.trim_end())])
+            }
+        }
+        PageAction::Reorder => named(tl!("{name} (reordered).pdf")),
+        PageAction::Delete => named(tl!("{name} (pages deleted).pdf")),
+    }
+}
+
+/// The name of the other pages' PDF (extract, "save the other pages").
+fn rest_name(sheet: &Sheet) -> String {
+    let stem = sheet.files.first().map(|f| quick_jobs::file_stem(f)).unwrap_or_else(|| "document".into());
+    crate::i18n::fmt(tl!("{name} (other pages).pdf"), &[("name", &stem)])
+}
+
 /// Whether the job's result is a folder rather than one PDF.
-fn makes_folder(task: QuickTask) -> bool {
-    matches!(task, QuickTask::Split | QuickTask::PdfToImages)
+fn makes_folder(task: QuickTask, prefs: &quick_jobs::QuickPrefs) -> bool {
+    match task {
+        QuickTask::PdfToImages => true,
+        QuickTask::Split => match prefs.page_action {
+            PageAction::Split => true,
+            PageAction::Extract => prefs.one_file_each,
+            PageAction::Reorder | PageAction::Delete => false,
+        },
+        _ => false,
+    }
+}
+
+/// The pages typed for extract, reorder or delete; empty for the other jobs.
+fn listed_pages(sheet: &Sheet, prefs: &quick_jobs::QuickPrefs) -> Result<Vec<usize>, String> {
+    if sheet.task != QuickTask::Split || prefs.page_action == PageAction::Split {
+        return Ok(Vec::new());
+    }
+    let Some(count) = sheet.page_count else { return Err(tl!("Couldn't read the pages of this PDF").to_string()) };
+    let text = match prefs.page_action {
+        PageAction::Reorder => &sheet.reorder_pages,
+        PageAction::Delete => &sheet.delete_pages,
+        _ => &sheet.extract_pages,
+    };
+    let pages = quick_jobs::parse_pages(text, count).map_err(|e| match e {
+        PagesError::Empty => tl!("Type the pages").to_string(),
+        PagesError::Unknown(part) => crate::i18n::fmt(tl!("\"{part}\" isn't a page"), &[("part", &part)]),
+        PagesError::OutOfRange(part) => crate::i18n::fmt(tl!("This file has {n} pages: {part}"), &[("n", &count.to_string()), ("part", &part)]),
+        PagesError::TooMany => tl!("Too many pages listed").to_string(),
+        PagesError::NoPages => tl!("No pages match").to_string(),
+    })?;
+    if prefs.page_action == PageAction::Delete && quick_jobs::other_pages(&pages, count).is_empty() {
+        return Err(tl!("Keep at least one page").to_string());
+    }
+    Ok(pages)
+}
+
+/// Pages as people write them: "1-3, 7, 5" (1-based, runs going up joined), shortened when long.
+fn page_list(pages: &[usize]) -> String {
+    let mut runs: Vec<String> = Vec::new();
+    let mut i = 0;
+    while let Some(&start) = pages.get(i) {
+        let mut end = i;
+        while pages.get(end + 1).is_some_and(|&n| Some(n) == pages.get(end).and_then(|p| p.checked_add(1))) {
+            end += 1;
+        }
+        let last = pages.get(end).copied().unwrap_or(start);
+        runs.push(if end == i { format!("{}", start + 1) } else { format!("{}-{}", start + 1, last + 1) });
+        i = end + 1;
+        if runs.len() == 12 {
+            if i < pages.len() {
+                runs.push("…".into());
+            }
+            break;
+        }
+    }
+    runs.join(", ")
+}
+
+/// What extract, reorder or delete will save, for the line under the settings.
+fn page_preview(sheet: &Sheet, prefs: &quick_jobs::QuickPrefs) -> Result<Vec<String>, String> {
+    let pages = listed_pages(sheet, prefs)?;
+    let count = sheet.page_count.unwrap_or(0);
+    let n_pages = |n: usize| crate::i18n::fmt(tl!("{n} pages"), &[("n", &n.to_string())]);
+    let mut lines = Vec::new();
+    match prefs.page_action {
+        PageAction::Split => {}
+        PageAction::Extract => {
+            if prefs.one_file_each {
+                let files = crate::i18n::fmt(tl!("{n} files"), &[("n", &pages.len().to_string())]);
+                lines.push(format!("{}/ · {files}", sheet.name.trim()));
+            } else {
+                lines.push(format!("{} · {}: {}", sheet.name.trim(), n_pages(pages.len()), page_list(&pages)));
+            }
+            if prefs.save_rest {
+                let rest = quick_jobs::other_pages(&pages, count);
+                lines.push(if rest.is_empty() {
+                    tl!("No other pages to save").to_string()
+                } else {
+                    format!("{} · {}: {}", rest_name(sheet), n_pages(rest.len()), page_list(&rest))
+                });
+            }
+        }
+        PageAction::Reorder => {
+            lines.push(format!("{} · {}", sheet.name.trim(), page_list(&pages)));
+            let missing = quick_jobs::other_pages(&pages, count);
+            if !missing.is_empty() {
+                lines.push(crate::i18n::fmt(tl!("Pages {pages} aren't listed and won't be in the new file"), &[("pages", &page_list(&missing))]));
+            }
+        }
+        PageAction::Delete => {
+            let left = quick_jobs::other_pages(&pages, count);
+            lines.push(format!("{} · {}: {}", sheet.name.trim(), n_pages(left.len()), page_list(&left)));
+        }
+    }
+    Ok(lines)
 }
 
 /// Where the Quick Tools window keeps [`quick_jobs::QuickPrefs`] in its own storage.
@@ -122,7 +266,7 @@ impl PdfCraftApp {
     /// The file or folder the finished Quick Tools job saved.
     pub fn quick_job_saved(&self) -> Option<PathBuf> {
         match self.quick_sheet.as_ref().map(|s| &s.stage) {
-            Some(Stage::Done(Outcome::Saved { path, .. } | Outcome::Folder { path, .. })) => Some(path.clone()),
+            Some(Stage::Done(Outcome::Saved { path, .. } | Outcome::Folder { path, .. } | Outcome::Pages { path, .. })) => Some(path.clone()),
             _ => None,
         }
     }
@@ -164,14 +308,21 @@ impl PdfCraftApp {
     pub(crate) fn start_quick_job(&mut self) {
         let prefs = self.quick_prefs.clone();
         let Some(sheet) = self.quick_sheet.as_mut() else { return };
+        if sheet.task == QuickTask::Split && !sheet.name_typed {
+            sheet.name = page_name(sheet, &prefs);
+        }
+        let folder_result = makes_folder(sheet.task, &prefs);
         let typed = sheet.name.trim();
         // A name that is only ".pdf" has nothing before it: refused like an empty one.
-        let bare = if makes_folder(sheet.task) || !typed.to_ascii_lowercase().ends_with(".pdf") { typed } else { typed.get(..typed.len().saturating_sub(4)).unwrap_or_default() };
+        let bare = if folder_result || !typed.to_ascii_lowercase().ends_with(".pdf") { typed } else { typed.get(..typed.len().saturating_sub(4)).unwrap_or_default() };
         let mut name = if bare.trim().is_empty() { String::new() } else { typed.to_string() };
-        if !makes_folder(sheet.task) && !name.is_empty() && !name.to_ascii_lowercase().ends_with(".pdf") {
+        if !folder_result && !name.is_empty() && !name.to_ascii_lowercase().ends_with(".pdf") {
             name.push_str(".pdf");
         }
-        sheet.problem = if sheet.task == QuickTask::Combine && sheet.files.len() < 2 {
+        let pages = listed_pages(sheet, &prefs);
+        sheet.problem = if let Err(problem) = &pages {
+            Some(problem.clone())
+        } else if sheet.task == QuickTask::Combine && sheet.files.len() < 2 {
             Some(tl!("Add at least two files to combine").to_string())
         } else if sheet.files.is_empty() {
             Some(tl!("Add a file first").to_string())
@@ -189,7 +340,7 @@ impl PdfCraftApp {
         }
         let (task, remember) = (sheet.task, sheet.remember);
         sheet.name = name.clone();
-        let job = Job { task, files: sheet.files.clone(), folder: sheet.folder.clone(), name, prefs };
+        let job = Job { task, files: sheet.files.clone(), folder: sheet.folder.clone(), name, pages: pages.unwrap_or_default(), rest_name: rest_name(sheet), prefs };
         sheet.stage = Stage::Running(Running::start(job));
         self.quick_prefs.set_skip(task, remember);
     }
@@ -200,7 +351,17 @@ impl PdfCraftApp {
         let Stage::Running(running) = &sheet.stage else { return };
         match running.finished() {
             None => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
-            Some(Ok(outcome)) => sheet.stage = Stage::Done(outcome),
+            Some(Ok(outcome)) => {
+                // "Open the new PDF in BailanCraft" (split/reorder job).
+                let open = match &outcome {
+                    Outcome::Pages { path, folder: false, .. } if self.quick_prefs.open_result => Some(path.clone()),
+                    _ => None,
+                };
+                sheet.stage = Stage::Done(outcome);
+                if let Some(path) = open {
+                    self.launch_bailancraft(vec!["--new-window".to_string(), path.to_string_lossy().into_owned()]);
+                }
+            }
             Some(Err(Failure::Cancelled)) => {
                 if sheet.skipped {
                     self.quick_sheet = None;
@@ -414,19 +575,7 @@ fn settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_
                 act = Some(Act::AddFiles);
             }
         }
-        QuickTask::Split => {
-            heading(ui, t, tl!("How to split"));
-            crate::widgets::radio_value(ui, &mut prefs.split, SplitMode::EveryPage, tl!("One page per file"));
-            ui.horizontal(|ui| {
-                let every = crate::widgets::radio_value(ui, &mut prefs.split, SplitMode::Every, tl!("Files of"));
-                let drag = ui.add(egui::DragValue::new(&mut prefs.split_every).range(1..=9_999)).labelled_by(every.id);
-                if drag.changed() {
-                    prefs.split = SplitMode::Every;
-                }
-                ui.label(tl!("pages"));
-            });
-            crate::widgets::radio_value(ui, &mut prefs.split, SplitMode::Bookmarks, tl!("Each top-level bookmark"));
-        }
+        QuickTask::Split => page_settings(ui, t, sheet, prefs),
         QuickTask::PdfToImages => {
             heading(ui, t, tl!("Format"));
             ui.horizontal(|ui| {
@@ -475,7 +624,7 @@ fn settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_
         _ => {}
     }
     ui.add_space(10.0);
-    let label = heading(ui, t, if makes_folder(task) { tl!("New folder name") } else { tl!("Save as") });
+    let label = heading(ui, t, if makes_folder(task, prefs) { tl!("New folder name") } else { tl!("Save as") });
     if ui.add(egui::TextEdit::singleline(&mut sheet.name).desired_width(f32::INFINITY)).labelled_by(label.id).changed() {
         sheet.name_typed = true;
         sheet.problem = None;
@@ -491,7 +640,7 @@ fn settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_
         });
     });
     ui.label(egui::RichText::new(tl!("The original files are not changed.")).font(theme::regular(12.0)).color(t.text_muted));
-    if task.may_skip_settings() {
+    if prefs.may_skip(task) {
         ui.add_space(4.0);
         ui.add(crate::widgets::checkbox(&mut sheet.remember, tl!("Use these settings next time without asking")));
     }
@@ -508,7 +657,13 @@ fn settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_
             let start = match task {
                 QuickTask::Combine => crate::i18n::fmt(tl!("Combine {n} files"), &[("n", &sheet.files.len().to_string())]),
                 QuickTask::ImagesToPdf => tl!("Make the PDF").to_string(),
-                QuickTask::Split => tl!("Split").to_string(),
+                QuickTask::Split => match prefs.page_action {
+                    PageAction::Extract => tl!("Extract pages"),
+                    PageAction::Reorder => tl!("Reorder"),
+                    PageAction::Delete => tl!("Delete pages"),
+                    PageAction::Split => tl!("Split"),
+                }
+                .to_string(),
                 QuickTask::PdfToImages => tl!("Save the images").to_string(),
                 QuickTask::Ocr => tl!("Recognize text").to_string(),
                 QuickTask::Compress => tl!("Reduce").to_string(),
@@ -523,6 +678,81 @@ fn settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_
         });
     });
     act
+}
+
+/// The split/reorder job's settings: extract, reorder, delete or split, the pages, the options,
+/// and what will be saved.
+fn page_settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_jobs::QuickPrefs) {
+    let indent = 26.0;
+    let pages_field = |ui: &mut egui::Ui, label: &str, text: &mut String, problem: &mut Option<String>| {
+        ui.horizontal(|ui| {
+            ui.add_space(indent);
+            let label = ui.label(label);
+            if ui.add(egui::TextEdit::singleline(text).desired_width(260.0)).labelled_by(label.id).changed() {
+                *problem = None;
+            }
+        });
+    };
+    heading(ui, t, tl!("What to do"));
+    crate::widgets::radio_value(ui, &mut prefs.page_action, PageAction::Extract, tl!("Extract pages to a new file"));
+    if prefs.page_action == PageAction::Extract {
+        pages_field(ui, tl!("Pages"), &mut sheet.extract_pages, &mut sheet.problem);
+    }
+    crate::widgets::radio_value(ui, &mut prefs.page_action, PageAction::Reorder, tl!("Put the pages in a new order"));
+    if prefs.page_action == PageAction::Reorder {
+        pages_field(ui, tl!("Order"), &mut sheet.reorder_pages, &mut sheet.problem);
+    }
+    crate::widgets::radio_value(ui, &mut prefs.page_action, PageAction::Delete, tl!("Delete pages"));
+    if prefs.page_action == PageAction::Delete {
+        pages_field(ui, tl!("Pages"), &mut sheet.delete_pages, &mut sheet.problem);
+    }
+    crate::widgets::radio_value(ui, &mut prefs.page_action, PageAction::Split, tl!("Split into several files"));
+    if prefs.page_action == PageAction::Split {
+        ui.indent("split-how", |ui| {
+            crate::widgets::radio_value(ui, &mut prefs.split, SplitMode::EveryPage, tl!("One page per file"));
+            ui.horizontal(|ui| {
+                let every = crate::widgets::radio_value(ui, &mut prefs.split, SplitMode::Every, tl!("Files of"));
+                let drag = ui.add(egui::DragValue::new(&mut prefs.split_every).range(1..=9_999)).labelled_by(every.id);
+                if drag.changed() {
+                    prefs.split = SplitMode::Every;
+                }
+                ui.label(tl!("pages"));
+            });
+            crate::widgets::radio_value(ui, &mut prefs.split, SplitMode::Bookmarks, tl!("Each top-level bookmark"));
+        });
+        return;
+    }
+    ui.label(egui::RichText::new(tl!("For example: 1, 3-5, 6-   ·   odd, even, last, reverse")).font(theme::regular(12.0)).color(t.text_muted));
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add(crate::widgets::checkbox(&mut prefs.keep_bookmarks, tl!("Keep bookmarks")));
+        if prefs.page_action == PageAction::Extract {
+            ui.add(crate::widgets::checkbox(&mut prefs.save_rest, tl!("Also save the other pages as a PDF")));
+            ui.add(crate::widgets::checkbox(&mut prefs.one_file_each, tl!("Save each page as a file of its own")));
+        }
+        if !makes_folder(QuickTask::Split, prefs) {
+            ui.add(crate::widgets::checkbox(&mut prefs.open_result, tl!("Open the new PDF in BailanCraft")));
+        }
+    });
+    if !sheet.name_typed {
+        sheet.name = page_name(sheet, prefs);
+    }
+    ui.add_space(6.0);
+    let preview = page_preview(sheet, prefs);
+    egui::Frame::new().fill(t.hover).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        match preview {
+            Ok(lines) => {
+                for (i, line) in lines.iter().enumerate() {
+                    let text = if i == 0 { crate::i18n::fmt(tl!("You'll get: {what}"), &[("what", line)]) } else { line.clone() };
+                    ui.label(egui::RichText::new(text).font(theme::regular(12.5)).color(t.text));
+                }
+            }
+            Err(problem) => {
+                ui.label(egui::RichText::new(problem).font(theme::regular(12.5)).color(ui.visuals().error_fg_color));
+            }
+        }
+    });
 }
 
 /// What the job saved, and where to go next.
@@ -542,6 +772,15 @@ fn result(ui: &mut egui::Ui, t: &Tokens, skipped: bool, outcome: &Outcome) -> Op
         Outcome::Folder { path, count } => {
             let files = crate::i18n::fmt(tl!("{n} files"), &[("n", &count.to_string())]);
             (tl!("Saved").to_string(), format!("{} · {files}", file_name(path)), Some(path.clone()), None)
+        }
+        Outcome::Pages { path, pages, folder, rest } => {
+            let what = if *folder { tl!("{n} files") } else { tl!("{n} pages") };
+            let mut detail = format!("{} · {}", file_name(path), crate::i18n::fmt(what, &[("n", &pages.to_string())]));
+            if let Some((other, n)) = rest {
+                let pages = crate::i18n::fmt(tl!("{n} pages"), &[("n", &n.to_string())]);
+                detail.push_str(&format!("\n{} · {pages}", file_name(other)));
+            }
+            (tl!("Saved").to_string(), detail, Some(path.clone()), (!*folder).then(|| path.clone()))
         }
         Outcome::AlreadySmall { size } => (
             tl!("Nothing to reduce").to_string(),
