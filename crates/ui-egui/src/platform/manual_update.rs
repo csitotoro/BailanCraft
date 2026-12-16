@@ -338,8 +338,7 @@ mod tests {
 
     #[test]
     fn a_found_release_opens_the_prompt_and_nothing_found_reports_up_to_date() {
-        let mut m = ManualUpdate::default();
-        m.requested = true;
+        let mut m = ManualUpdate { requested: true, ..Default::default() };
         m.finish(Ok(None));
         assert_eq!(m.status, Some(Status::UpToDate));
         assert!(!m.prompt_open());

@@ -335,10 +335,7 @@ fn prepare_shaped_rows(
     for (row_index, row) in rows.iter().enumerate().filter(|(index, _)| !kept.get(*index).copied().unwrap_or(false)) {
         let mut at = 0;
         while let Some(item) = row.get(at) {
-            let mut end = at + 1;
-            while row.get(end).is_some_and(|next| one_segment(row.get(at..end).unwrap_or_default(), next)) {
-                end += 1;
-            }
+            let end = segment_end(row, at);
             let segment = row.get(at..end).unwrap_or_default();
             advances.insert((row_index, at), segment.iter().map(&advance).sum::<f64>());
             let text: String = segment.iter().map(|character| character.0).collect();
@@ -366,6 +363,15 @@ fn embed_shaped_resources(doc: &mut Document, fonts: &mut Dict, runs: &ShapedRun
 /// shaped with it, the digits of "150-150/1 หมู่ที่3" took the program's own glyphs and advances
 /// instead of the ones the page drew through the font's encoding. A mark always stays with its run,
 /// and so does a space: split out between two Thai words, copying the row gave two spaces there.
+/// Where the run of characters that starts at `at` ends ([`one_segment`]).
+fn segment_end(items: &[StyledChar], at: usize) -> usize {
+    let mut end = at.saturating_add(1);
+    while items.get(end).is_some_and(|next| one_segment(items.get(at..end).unwrap_or_default(), next)) {
+        end += 1;
+    }
+    end
+}
+
 fn one_segment(segment: &[StyledChar], next: &StyledChar) -> bool {
     let Some(first) = segment.first() else { return true };
     let thai = |c: &StyledChar| pdfcraft_fonts::thai_draw::is_thai(c.0);
@@ -983,6 +989,20 @@ fn splice_with_marker(
     data
 }
 
+/// The horizontal scale a run is written with: its range's, the paragraph's, or the source's.
+fn run_scale(overrides: &HashMap<usize, &RangeStyle>, style: &BlockStyle, source: &TextLine, index: usize) -> f64 {
+    overrides.get(&index).and_then(|r| r.scale).or(style.scale).map_or(source.origin.state.scale, |s| (s / 100.0).clamp(0.1, 10.0))
+}
+
+/// The character spacing a run is written with, in its text space.
+fn run_char_spacing(overrides: &HashMap<usize, &RangeStyle>, style: &BlockStyle, source: &TextLine, index: usize) -> f64 {
+    overrides
+        .get(&index)
+        .and_then(|r| r.char_spacing)
+        .or(style.char_spacing)
+        .map_or(source.origin.state.char_spacing, |c| c / source.origin.k.max(1e-6))
+}
+
 /// Rewrite visual rows while keeping the source style on each surviving character. Resource
 /// names may differ between Unicode subsets of the same face; encoding searches those subsets.
 pub(crate) fn rewrite_styled_block(
@@ -1053,13 +1073,9 @@ pub(crate) fn rewrite_styled_block(
             &item.0.to_string(),
             size_of(source, item.1),
             space_of(&item.2, m),
-            overrides
-                .get(&item.1)
-                .and_then(|r| r.char_spacing)
-                .or(style.char_spacing)
-                .map_or(source.origin.state.char_spacing, |c| c / source.origin.k.max(1e-6)),
+            run_char_spacing(&overrides, style, source, item.1),
             source.origin.state.word_spacing,
-        ) * overrides.get(&item.1).and_then(|r| r.scale).or(style.scale).map_or(source.origin.state.scale, |s| (s / 100.0).clamp(0.1, 10.0))
+        ) * run_scale(&overrides, style, source, item.1)
             * across(source)
             // BailanCraft: the correction fits the source run's own font, not another one standing in.
             * if item.2 == source.font { calibration.get(&item.1).copied().unwrap_or(1.0) } else { 1.0 }
@@ -1068,21 +1084,13 @@ pub(crate) fn rewrite_styled_block(
         let mut width = 0.0;
         let mut at = 0;
         while let Some(item) = items.get(at) {
-            let mut end = at + 1;
-            while items.get(end).is_some_and(|v| one_segment(items.get(at..end).unwrap_or_default(), v)) {
-                end += 1;
-            }
+            let end = segment_end(items, at);
             let segment = items.get(at..end).unwrap_or_default();
             let string: String = segment.iter().map(|v| v.0).collect();
             if let Some((_, shaped, _)) = shape_source(doc, &fonts, &item.2, &string)? {
                 let source = lines.get(item.1).unwrap_or(first);
-                let scale =
-                    overrides.get(&item.1).and_then(|r| r.scale).or(style.scale).map_or(source.origin.state.scale, |s| (s / 100.0).clamp(0.1, 10.0));
-                let spacing = overrides
-                    .get(&item.1)
-                    .and_then(|r| r.char_spacing)
-                    .or(style.char_spacing)
-                    .map_or(source.origin.state.char_spacing, |s| s / source.origin.k.max(1e-6));
+                let scale = run_scale(&overrides, style, source, item.1);
+                let spacing = run_char_spacing(&overrides, style, source, item.1);
                 width += (shaped.advance * size_of(source, item.1)
                     + spacing * string.chars().count() as f64
                     + source.origin.state.word_spacing * string.matches(' ').count() as f64)
@@ -1215,10 +1223,7 @@ pub(crate) fn rewrite_styled_block(
         while pos < row.len() {
             let Some(item) = row.get(pos) else { break };
             let source = lines.get(item.1).unwrap_or(first);
-            let mut end = pos + 1;
-            while row.get(end).is_some_and(|other| one_segment(row.get(pos..end).unwrap_or_default(), other)) {
-                end += 1;
-            }
+            let end = segment_end(row, pos);
             let segment = row.get(pos..end).unwrap_or_default();
             let string: String = segment.iter().map(|c| c.0).collect();
             let m = metrics.get(&item.2).ok_or_else(|| EditError::Invalid("the paragraph font is missing".into()))?;
