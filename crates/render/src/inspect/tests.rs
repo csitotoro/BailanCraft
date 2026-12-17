@@ -1912,3 +1912,22 @@ fn inspection_keeps_no_private_page_data() {
     };
     assert_eq!(report(with), report(without), "what inspection reports does not change");
 }
+
+/// BailanCraft: Acrobat spells typewriter text `/IT /FreeTextTypewriter`. It is listed as Fill &
+/// Sign text with the standard intent, so the Fill & Sign font list and the typewriter edits take
+/// it, and its outer line breaks stay its text.
+#[test]
+fn acrobat_typewriter_text_is_fill_sign_text() {
+    let pdf = b"%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >> endobj
+4 0 obj << /Type /Annot /Subtype /FreeText /IT /FreeTextTypewriter /Rect [10 100 90 120] /DA (/Helv 12 Tf 0 g) /Contents (Ada\n\n) >> endobj
+trailer << /Root 1 0 R >>
+%%EOF";
+    let info = inspect(Arc::new(pdf.to_vec()), None).expect("opens");
+    let a = info.annotations.first().expect("listed");
+    assert!(a.fill_sign, "{a:?}");
+    assert_eq!(a.intent.as_deref(), Some("FreeTextTypeWriter"));
+    assert_eq!(a.contents.as_deref(), Some("Ada\n\n"));
+}

@@ -45,7 +45,8 @@ impl<'a> Inspector<'a> {
             return true;
         }
         match subtype {
-            "FreeText" => self.name(d, b"IT").as_deref() == Some("FreeTextTypeWriter"),
+            // BailanCraft: Acrobat writes `FreeTextTypewriter`.
+            "FreeText" => self.name(d, b"IT").is_some_and(|it| it.eq_ignore_ascii_case("FreeTextTypeWriter")),
             "Stamp" => match self.name(d, b"Name").as_deref() {
                 Some("PCCheck" | "PCCross" | "PCDot" | "PCLine" | "PCTypedSignature") => true,
                 Some("PCCustomSignature" | "PCCustomInitials") => yes(b"PCPictureImage"),
@@ -176,7 +177,8 @@ impl<'a> Inspector<'a> {
                 state: self.text(d, b"State"),
                 quads,
                 locked: d.get(b"F").ok().and_then(|f| self.resolve(f).as_i64().ok()).unwrap_or(0) & 128 != 0,
-                intent: self.name(d, b"IT"),
+                // BailanCraft: Acrobat's `FreeTextTypewriter` is read as the standard spelling.
+                intent: self.name(d, b"IT").map(|it| if it.eq_ignore_ascii_case("FreeTextTypeWriter") { "FreeTextTypeWriter".to_owned() } else { it }),
                 fill_sign,
                 no_rotate: d.get(b"F").is_ok_and(|f| draw_flags(self.resolve(f)) & 16 != 0),
                 points,

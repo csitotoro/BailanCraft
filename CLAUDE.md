@@ -90,7 +90,10 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   Acrobat FreeTexts: their own `/Rotate` (typed in a turned view) turns the lines like
   `/PCTextRotate` (`appearance::text_turn`); editing Thai in one adopts the face its `/DS` names
   when installed (`modify::named_faces` → `/BCFace`); a box refit is kept on the page and then
-  draws its lines smaller (`/PCTextShrink`).
+  draws its lines smaller (`/PCTextShrink`). Acrobat spells `/IT /FreeTextTypewriter`
+  (`lookup::typewriter`; the listed intent is normalised), so its text is Fill & Sign text and
+  takes the Fill & Sign font list; typewriter text sized to its lines grows along a longer line
+  instead of wrapping (`modify::sized_to_its_lines`).
 - Word PDFs: `/ToUnicode` maps the NIKHAHIT of ำ to a space (`restore_blank_glyphs`), lines sit in
   one-line clips (`place::clipped_out` draws the rewrite on top), shifted marks use U+F700–F71A
   (`fonts::thai_text`).

@@ -3029,3 +3029,86 @@ fn an_acrobat_text_box_names_its_face() {
     }
     assert!(modify::named_faces(&Dict::new()).is_empty());
 }
+
+/// BailanCraft: Acrobat spells typewriter text `/IT /FreeTextTypewriter`. It is Fill & Sign text
+/// all the same (so the Fill & Sign font list takes it), keeps its outer whitespace, and is
+/// listed with the standard intent.
+#[test]
+fn acrobat_typewriter_text_is_fill_sign_text() {
+    let mut doc = fixture();
+    let page = page_refs(&doc).unwrap()[0];
+    let mut entries = annots(&doc, page);
+    let Object::Dict(annotation) = &mut entries[0] else { panic!("fixture annotation is inline") };
+    annotation.set(b"Subtype".to_vec(), Object::name("FreeText"));
+    annotation.set(b"IT".to_vec(), Object::name("FreeTextTypewriter"));
+    annotation.set(b"Contents".to_vec(), PdfString::text("เรียน\n\n"));
+    set_annots(&mut doc, page, entries).unwrap();
+    let listed = summaries(&doc);
+    let summary = listed.iter().find(|a| a.page == 0 && a.index == 0).expect("listed");
+    assert!(summary.fill_sign, "Acrobat's typewriter text is Fill & Sign text");
+    assert_eq!(summary.intent.as_deref(), Some("FreeTextTypeWriter"));
+    assert_eq!(summary.contents.as_deref(), Some("เรียน\n\n"), "its line breaks are its text");
+    assert!(lookup::is_fill_sign(&doc, &list(&doc, 0)[0]));
+    assert!(!lookup::typewriter(Some(b"FreeTextCallout")) && !lookup::typewriter(None));
+}
+
+/// BailanCraft: Acrobat typewriter text typed in a turned view. A face or a size chosen for it in
+/// Fill & Sign keeps its turn: the box keeps its length and the edge shown on top, grows along
+/// the turn and stays on the page. (The typewriter refit sized it as upright text: wider than the
+/// page and grown upwards.)
+#[test]
+fn acrobat_typewriter_text_takes_a_face_and_a_size_where_it_is_turned() {
+    assert!(pdfcraft_fonts::register_face(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec()).is_some());
+    let mut doc = fixture();
+    let t = add_annotation(&mut doc, &new(0, Shape::Typewriter { rect: [100.0, 400.0, 160.0, 600.0], font_size: 12.0 }), &meta("t")).unwrap();
+    set_contents(&mut doc, 0, t, "Dear purchasing manager\nplease approve this comparison\n\nsigned", &meta("")).unwrap();
+    let r = annots(&doc, page_refs(&doc).unwrap()[0])[t].as_ref().expect("an indirect annotation");
+    let was = rect(&list(&doc, 0)[t]);
+    doc.update_dict(r, |d| {
+        d.remove(b"PCTextRotate");
+        d.set(b"Rotate".to_vec(), Object::Int(270));
+        d.set(b"IT".to_vec(), Object::name("FreeTextTypewriter"));
+    })
+    .unwrap();
+    let crop = [0.0, 0.0, 612.0, 792.0];
+    let check = |doc: &Document, what: &str| {
+        let r = rect(&list(doc, 0)[t]);
+        assert!((r[1] - was[1]).abs() < 0.01 && (r[3] - was[3]).abs() < 0.01, "{what}: its length kept: {r:?}, was {was:?}");
+        assert!((r[2] - was[2]).abs() < 0.01, "{what}: its top edge (the right one) kept: {r:?}");
+        assert!(r[0] >= crop[0] && r[2] <= crop[2] && r[1] >= crop[1] && r[3] <= crop[3], "{what}: on the page: {r:?}");
+    };
+    set_font_face(&mut doc, 0, t, Some("Inter-Regular"), &meta("")).unwrap();
+    check(&doc, "a face");
+    set_font_size(&mut doc, 0, t, 20.0, &meta("")).unwrap();
+    check(&doc, "a size");
+}
+
+/// BailanCraft: Acrobat typewriter text sized to its line ("อนุมัติ ไม่อนุมัติ" beside two check
+/// boxes), typed in a turned view. More text makes the box longer along its line, from where the
+/// line starts; it isn't wrapped onto a second row over what lies below. (It used to wrap at the
+/// box's old length.)
+#[test]
+fn acrobat_typewriter_text_sized_to_its_line_grows_along_it() {
+    let mut doc = fixture();
+    let mut typed = new(0, Shape::Typewriter { rect: [100.0, 400.0, 110.0, 410.0], font_size: 12.0 });
+    typed.contents = "อนุมัติ  ไม่อนุมัติ".into();
+    let t = add_annotation(&mut doc, &typed, &meta("t")).unwrap();
+    let text = "อนุมัติ  ไม่อนุมัติ";
+    let layout = appearance::TextLayout::of(&list(&doc, 0)[t], text);
+    // Sized to its line as the box draws it (padding 2 on each side, as `fitted_box` measures).
+    let (long, deep) = (layout.measure(text, 12.0) + 8.0, 12.0 * 1.2 + 6.0);
+    // As Acrobat stores it in a view turned a quarter: its sides swapped, turned 270°.
+    let r = annots(&doc, page_refs(&doc).unwrap()[0])[t].as_ref().expect("an indirect annotation");
+    doc.update_dict(r, |d| {
+        d.remove(b"PCTextRotate");
+        d.set(b"Rotate".to_vec(), Object::Int(270));
+        d.set(b"IT".to_vec(), Object::name("FreeTextTypewriter"));
+        d.set(b"Rect".to_vec(), Object::Array([200.0, 300.0, 200.0 + deep, 300.0 + long].map(Object::Real).to_vec()));
+    })
+    .unwrap();
+    set_contents(&mut doc, 0, t, "อนุมัติ  ไม่อนุมัติ (ทดสอบ)", &meta("")).unwrap();
+    let r = rect(&list(&doc, 0)[t]);
+    assert!(r[2] - r[0] < 12.0 * 1.2 * 2.0, "still one row deep: {r:?} (was {deep})");
+    assert!((r[3] - (300.0 + long)).abs() < 0.01 && r[1] < 300.0 - 10.0, "longer from where the line starts: {r:?}");
+    assert!((r[2] - (200.0 + deep)).abs() < 0.01, "the edge shown on top kept: {r:?}");
+}

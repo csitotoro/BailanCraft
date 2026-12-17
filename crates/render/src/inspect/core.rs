@@ -291,7 +291,7 @@ impl<'a> Inspector<'a> {
         // Typewriter outer whitespace belongs to the text (keep in step with annot's summaries).
         let s = if key == b"Contents"
             && self.name(d, b"Subtype").as_deref() == Some("FreeText")
-            && self.name(d, b"IT").as_deref() == Some("FreeTextTypeWriter")
+            && self.name(d, b"IT").is_some_and(|it| it.eq_ignore_ascii_case("FreeTextTypeWriter")) // BailanCraft: and Acrobat's `FreeTextTypewriter`
         {
             match self.resolve(d.get(key).ok()?) {
                 Object::String(bytes, _) => text_string(bytes).trim_matches('\0').to_owned(),

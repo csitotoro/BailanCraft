@@ -128,6 +128,12 @@ pub(crate) fn annot_dict(doc: &Document, r: ObjRef) -> Dict {
     doc.get(r).as_dict().cloned().unwrap_or_default()
 }
 
+/// BailanCraft: whether a FreeText's `/IT` is typewriter text: `FreeTextTypeWriter` as the
+/// standard (and PdfCraft) spell it, or `FreeTextTypewriter` as Acrobat writes it.
+pub(crate) fn typewriter(intent: Option<&[u8]>) -> bool {
+    intent.is_some_and(|it| it.eq_ignore_ascii_case(b"FreeTextTypeWriter"))
+}
+
 /// A Fill & Sign item: typed text, a check/cross/dot/line, or a typed, drawn or image signature.
 ///
 /// New items carry `/PCFillSign`. Older files are recognised from the dictionaries PdfCraft
@@ -138,7 +144,7 @@ pub fn is_fill_sign(doc: &Document, d: &Dict) -> bool {
         return true;
     }
     let name_is = |key: &[u8], expected: &[u8]| d.get(key).is_some_and(|o| doc.resolve(o).as_name() == Some(expected));
-    if name_is(b"Subtype", b"FreeText") && name_is(b"IT", b"FreeTextTypeWriter") {
+    if name_is(b"Subtype", b"FreeText") && typewriter(d.get(b"IT").map(|o| doc.resolve(o)).as_deref().and_then(Object::as_name)) {
         return true;
     }
     if name_is(b"Subtype", b"Stamp") {

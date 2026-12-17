@@ -158,6 +158,28 @@ pub fn with_replies_and_popups(doc: &Document, list: &[Object], doomed: impl Int
     going
 }
 
+/// BailanCraft: FreeText `r`'s refit box `fit` kept on page `page` (or within where its box
+/// already was): text that needs more room is drawn smaller (`/PCTextShrink`), as Acrobat's own
+/// appearance was squeezed into its box, rather than the box leaving the page. The flag is set
+/// or cleared to match.
+fn kept_on_page(doc: &mut Document, r: ObjRef, page: usize, fit: Option<[f64; 4]>) -> Result<Option<[f64; 4]>, AnnotError> {
+    let crop = pdfcraft_model::pages(doc).get(page).map(|p| p.crop(doc));
+    let old = text_box_of(&annot_dict(doc, r));
+    let kept = match (fit, crop, old) {
+        (Some(f), Some(c), Some(o)) => Some(keep_on_page(f, c, o)),
+        (fit, ..) => fit,
+    };
+    let cut = matches!((fit, kept), (Some(f), Some(k)) if f.iter().zip(k).any(|(a, b)| (a - b).abs() > 0.01));
+    doc.update_dict(r, |d| {
+        if cut {
+            d.set(appearance::SHRINK_KEY.to_vec(), Object::Bool(true));
+        } else {
+            d.remove(appearance::SHRINK_KEY);
+        }
+    })?;
+    Ok(kept)
+}
+
 /// BailanCraft: box `fit` cut back to the page's `crop`, or to the box `old` it replaces where that
 /// already reached further. A box cut to nothing keeps `fit`.
 fn keep_on_page(fit: [f64; 4], crop: [f64; 4], old: [f64; 4]) -> [f64; 4] {
@@ -188,6 +210,15 @@ pub(crate) fn named_faces(d: &Dict) -> Vec<String> {
     if bold { vec![format!("{family}-Bold"), family] } else { vec![family] }
 }
 
+/// BailanCraft: the installed face to keep as `/BCFace` for FreeText `d` showing Thai `text`
+/// when its rich text, about to be rewritten, names one ([`named_faces`]) and it has none yet.
+fn adopted_face(d: &Dict, text: &str) -> Option<String> {
+    if d.contains(b"BCFace") || !pdfcraft_fonts::thai_draw::has_thai(text) {
+        return None;
+    }
+    named_faces(d).into_iter().find(|f| pdfcraft_fonts::installed_face(f).is_some())
+}
+
 /// Change a comment's text. Text boxes are redrawn to show it, and their rectangle follows the
 /// new text: the wrap width and top edge stay, the height fits the wrapped lines. A circle snug
 /// around its text stays snug around the new text, centred where it was.
@@ -200,9 +231,8 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
     // computer has it (Acrobat's "TH SarabunPSK"), instead of the bundled Thai face, whose wider
     // letters re-wrap the lines. The rich text naming it is rewritten below, so the face is kept
     // as `/BCFace`.
-    let adopt = (free_text && !d.contains(b"BCFace") && pdfcraft_fonts::thai_draw::has_thai(text))
-        .then(|| named_faces(&d).into_iter().find(|f| pdfcraft_fonts::installed_face(f).is_some()))
-        .flatten();
+    let adopt = if free_text { adopted_face(&d, text) } else { None };
+    let grow = free_text && sized_to_its_lines(&d, &text_value(doc, &d, b"Contents").unwrap_or_default());
     doc.update_dict(r, |d| {
         if let Some(face) = &adopt {
             d.set(b"BCFace".to_vec(), PdfString::text(face));
@@ -227,27 +257,9 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
         } else {
             let d = annot_dict(doc, r);
             let circle = text_box_of(&d).filter(|_| BorderShape::of(&d) == BorderShape::Circle);
-            fitted_box(doc, r, text).map(|fit| circle.map_or(fit, |old| [fit[0], fit[1].min(old[1]), fit[2], fit[3]]))
+            fitted_box(doc, r, text, grow).map(|fit| circle.map_or(fit, |old| [fit[0], fit[1].min(old[1]), fit[2], fit[3]]))
         };
-        // BailanCraft: a box grown for more lines stays on the page (or within where it already
-        // was): text that needs more room runs past its edge, as in Acrobat, rather than the box
-        // leaving the page.
-        let crop = pdfcraft_model::pages(doc).get(page).map(|p| p.crop(doc));
-        let old = text_box_of(&annot_dict(doc, r));
-        let kept = match (fit, crop, old) {
-            (Some(f), Some(c), Some(o)) => Some(keep_on_page(f, c, o)),
-            (fit, ..) => fit,
-        };
-        // Cut back, its lines are drawn smaller to fit (`/PCTextShrink`); otherwise at their size.
-        let cut = matches!((fit, kept), (Some(f), Some(k)) if f.iter().zip(k).any(|(a, b)| (a - b).abs() > 0.01));
-        doc.update_dict(r, |d| {
-            if cut {
-                d.set(appearance::SHRINK_KEY.to_vec(), Object::Bool(true));
-            } else {
-                d.remove(appearance::SHRINK_KEY);
-            }
-        })?;
-        let fit = kept;
+        let fit = kept_on_page(doc, r, page, fit)?;
         match fit {
             Some(rect) => apply_text_box(doc, r, rect, meta, true)?,
             None => draw_appearance(doc, r)?,
@@ -259,7 +271,7 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
 /// The rectangle a FreeText annotation's text box needs for `text`: the current wrap width and
 /// top edge stay and the height fits the wrapped lines, as at creation. `None` keeps the old
 /// rectangle (the box can't be measured, so only the appearance is redrawn).
-fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
+fn fitted_box(doc: &Document, r: ObjRef, text: &str, grow: bool) -> Option<[f64; 4]> {
     let d = annot_dict(doc, r);
     let nums = |key: &[u8]| -> Option<Vec<f64>> { d.get(key)?.as_array()?.iter().map(|o| o.as_f64()).collect() };
     let (_, size) = appearance::parse_da(&d);
@@ -287,18 +299,42 @@ fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
     // so the box holds the lines drawn. On a turned box (Acrobat's `/Rotate`, `/PCTextRotate`)
     // the lines run along the box as shown, and stack from the edge shown on top: the right one
     // at 270°, the left at 90°, the bottom at 180°.
+    // With `grow` (typewriter text sized to its lines) the box grows along a longer line instead
+    // of wrapping it, from the edge its lines start at.
     let layout = appearance::TextLayout::of(&d, text);
     let turn = if d.contains(b"CL") { 0 } else { appearance::text_turn(&d) };
     let (y0, h) = (tb[1].min(tb[3]), (tb[3] - tb[1]).abs());
     let along = if matches!(turn, 90 | 270) { h } else { w };
+    let along = if grow { along.max(text.lines().map(|l| layout.measure(l, size)).fold(0.0, f64::max) + 2.0 * pad + 4.0) } else { along };
     let lines = layout.wrap(text, size, (along - 2.0 * pad).max(1.0)).len().max(1) as f64;
     let deep = lines * size * 1.2 + 2.0 * pad + 2.0;
-    Some(match turn {
-        270 => [x0 + w - deep, y0, x0 + w, y0 + h],
-        90 => [x0, y0, x0 + deep, y0 + h],
-        180 => [x0, y0, x0 + w, y0 + deep],
-        _ => [x0, top - deep, x0 + w, top],
-    })
+    let fit = match turn {
+        270 => [x0 + w - deep, y0 + h - along, x0 + w, y0 + h],
+        90 => [x0, y0, x0 + deep, y0 + along],
+        180 => [x0 + w - along, y0, x0 + w, y0 + deep],
+        _ => [x0, top - deep, x0 + along, top],
+    };
+    fit.iter().all(|v| v.is_finite()).then_some(fit)
+}
+
+/// BailanCraft: whether FreeText `d` is typewriter text whose box is sized to its lines, as
+/// Acrobat's typewriter makes it: each line of its `text` fits on one row (measured in the face it
+/// is, or will be, drawn in). Such a box grows along a longer line rather than wrapping it; one
+/// whose lines already wrap keeps its width.
+fn sized_to_its_lines(d: &Dict, text: &str) -> bool {
+    if !crate::lookup::typewriter(d.name(b"IT")) || d.contains(b"CL") {
+        return false;
+    }
+    let Some(tb) = text_box_of(d) else { return false };
+    let mut probe = d.clone();
+    if let Some(face) = adopted_face(d, text) {
+        probe.set(b"BCFace".to_vec(), PdfString::text(&face));
+    }
+    let layout = appearance::TextLayout::of(&probe, text);
+    let (_, size) = appearance::parse_da(d);
+    let (w, _) = displayed_sides(d, tb);
+    let longest = text.lines().map(|l| layout.measure(l, size)).fold(0.0, f64::max);
+    longest <= w * 1.05 + 1.0
 }
 
 /// Reply to a comment; returns the reply's index in the page's `/Annots`.
@@ -803,7 +839,7 @@ pub fn set_style(doc: &mut Document, page: usize, index: usize, change: StyleCha
     // (or shrinks) by the change on every side and the text keeps its place and its lines.
     // So does a text box inside an oval or a circle, which goes around it again.
     let shape = if free_text { BorderShape::of(&d) } else { BorderShape::Rectangle };
-    let typewriter = free_text && (d.name(b"IT") == Some(b"FreeTextTypeWriter") || shape != BorderShape::Rectangle) && !d.contains(b"CL");
+    let typewriter = free_text && (crate::lookup::typewriter(d.name(b"IT")) || shape != BorderShape::Rectangle) && !d.contains(b"CL");
     let regrow = width.filter(|_| typewriter).and_then(|w| {
         let by = w.max(0.0) - if d.contains(b"BS") || d.contains(b"Border") { border_width_of(&d) } else { 0.0 };
         let rect = grow(text_box_of(&d)?, by);
@@ -902,23 +938,34 @@ pub fn set_font_size(doc: &mut Document, page: usize, index: usize, size: f64, m
     }
     refuse_foreign_text(doc, &d)?;
     let snug = is_snug(&d);
+    // BailanCraft: the face its rich text names is kept before the rich text is rewritten.
+    let adopt = adopted_face(&d, &text_value(doc, &d, b"Contents").unwrap_or_default());
     let before = d;
     doc.update_dict(r, |d| {
+        if let Some(face) = &adopt {
+            d.set(b"BCFace".to_vec(), PdfString::text(face));
+        }
         let (col, _) = appearance::parse_da(d);
         d.set(b"DA".to_vec(), free_text_da(col, appearance::da_border(d), size));
         rich_text(d);
         touch(d, meta);
     })?;
     let text = text_value(doc, &annot_dict(doc, r), b"Contents").unwrap_or_default();
-    let result = match (snug, if snug { snug_refit(doc, r) } else { fitted_box(doc, r, &text) }) {
+    let result = match (snug, if snug { snug_refit(doc, r) } else { fitted_box(doc, r, &text, sized_to_its_lines(&before, &text)) }) {
         // A circle snug around its text stays snug around it at the new size.
         (true, Some(fit)) => apply_text_box(doc, r, fit, meta, false),
         (false, Some(fit)) => {
             let cur = annot_dict(doc, r);
-            // Keep the top and sides; only the bottom edge moves, and only downwards.
-            match text_box_of(&cur) {
-                Some(old) if !cur.contains(b"CL") => apply_text_box(doc, r, [fit[0], fit[1].min(old[1]), fit[2], fit[3]], meta, false),
-                _ => apply_text_box(doc, r, fit, meta, false),
+            // Keep the top and sides; only the bottom edge moves, and only downwards. BailanCraft:
+            // and the box stays on the page.
+            let fit = match text_box_of(&cur) {
+                Some(old) if !cur.contains(b"CL") => [fit[0], fit[1].min(old[1]), fit[2], fit[3]],
+                _ => fit,
+            };
+            match kept_on_page(doc, r, page, Some(fit)) {
+                Ok(Some(fit)) => apply_text_box(doc, r, fit, meta, false),
+                Ok(None) => redraw_or_restore(doc, r, before.clone()),
+                Err(e) => Err(e),
             }
         }
         (_, None) => redraw_or_restore(doc, r, before.clone()),
@@ -956,16 +1003,26 @@ pub fn set_font_face(doc: &mut Document, page: usize, index: usize, face: Option
         }
         touch(d, meta);
     })?;
-    let typewriter = before.name(b"IT") == Some(b"FreeTextTypeWriter") && !before.contains(b"CL");
+    let typewriter = crate::lookup::typewriter(before.name(b"IT")) && !before.contains(b"CL");
     let result = if is_snug(&before) {
         match snug_refit(doc, r) {
             Some(fit) => apply_text_box(doc, r, fit, meta, false),
             None => redraw_or_restore(doc, r, before.clone()),
         }
     } else if typewriter {
-        match face_fit(doc, r) {
-            Some(fit) => apply_text_box(doc, r, fit, meta, false),
-            None => redraw_or_restore(doc, r, before.clone()),
+        // BailanCraft: typewriter text turned with the page or the view (Acrobat's `/Rotate`)
+        // keeps its wrap width and grows along the turn, as editing its text does; either way
+        // the box stays on the page.
+        let fit = if appearance::text_turn(&before) != 0 {
+            let text = text_value(doc, &before, b"Contents").unwrap_or_default();
+            fitted_box(doc, r, &text, sized_to_its_lines(&before, &text))
+        } else {
+            face_fit(doc, r)
+        };
+        match kept_on_page(doc, r, page, fit) {
+            Ok(Some(fit)) => apply_text_box(doc, r, fit, meta, false),
+            Ok(None) => redraw_or_restore(doc, r, before.clone()),
+            Err(e) => Err(e),
         }
     } else {
         redraw_or_restore(doc, r, before.clone())
