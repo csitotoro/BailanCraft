@@ -261,7 +261,15 @@ pub fn props(doc: &Document, page: usize, index: usize) -> Option<Props> {
         fillable: fillable(&subtype),
         fill: fill_of(d),
         font_size: (subtype == "FreeText").then(|| appearance::parse_da(d).1),
-        face: (subtype == "FreeText").then(|| text_value(doc, d, b"BCFace")).flatten().filter(|f| !f.is_empty()),
+        // BailanCraft: else the installed face its rich text names (an Acrobat text box's own),
+        // which an edit keeps.
+        face: (subtype == "FreeText")
+            .then(|| {
+                text_value(doc, d, b"BCFace")
+                    .filter(|f| !f.is_empty())
+                    .or_else(|| crate::modify::adopted_face(d, &text_value(doc, d, b"Contents").unwrap_or_default()))
+            })
+            .flatten(),
         border_color: (subtype == "FreeText").then(|| appearance::da_border(d)).flatten(),
         border_shape: (subtype == "FreeText" && !d.contains(b"CL")).then(|| BorderShape::of(d)),
         fill_opacity: fillable(&subtype).then(|| appearance::part_opacity(d).fill),

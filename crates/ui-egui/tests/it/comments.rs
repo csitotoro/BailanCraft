@@ -4316,3 +4316,73 @@ fn escape_with_a_fill_tool_deselects_every_comment_then_drops_the_tool() {
     h.run_steps(2);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
 }
+
+/// BailanCraft: Comment Properties has a Font row for a text box (Inter stands in for Cordia New
+/// and the like): it shows Helvetica until a face is chosen, OK draws the box in the chosen face
+/// (one undo step with the size), and choosing Helvetica takes the face off again.
+#[test]
+fn comment_properties_choose_a_text_box_font() {
+    use pdfcraft_engine::{Edit, NewAnnotation, Shape, Style};
+    assert!(pdfcraft_fonts::register_face(include_bytes!("../../../../assets/fonts/Inter-Regular.ttf").to_vec()).is_some());
+    let mut h = harness(|_| {});
+    let shape = Shape::TextBox { rect: [20.0, 20.0, 200.0, 60.0], font_size: 12.0 };
+    assert!(h.state_mut().apply_edit(Edit::AddAnnotation(NewAnnotation {
+        page: 0,
+        style: Style::default_for(&shape),
+        shape,
+        contents: "In a face".into(),
+        author: "t".into(),
+    })));
+    h.run_steps(2);
+    let face = |h: &Harness<'static, PdfCraftApp>| {
+        let s = h.state();
+        s.session.get(s.views[0].id).unwrap().comment_props(0, 0).unwrap().face
+    };
+    h.state_mut().open_comment_props(0, 0);
+    h.run_steps(2);
+    let shown = |h: &Harness<'static, PdfCraftApp>| h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.label().as_deref() == Some("Font")).value();
+    assert_eq!(shown(&h).as_deref(), Some("Helvetica"));
+    // The list opens, and stays open while its search box is clicked.
+    let combo = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.label().as_deref() == Some("Font")).rect();
+    click(&mut h, combo.center());
+    let listed = |h: &Harness<'static, PdfCraftApp>| h.query_all_by_label("Helvetica").count() > 0;
+    assert!(listed(&h), "the font list is open");
+    // The installed fonts are found on another thread; then the list has its search box.
+    let search = |h: &Harness<'static, PdfCraftApp>| {
+        let row = h.get_by_label("Helvetica").rect();
+        h.query_all_by_role(egui::accesskit::Role::TextInput).map(|n| n.rect()).find(|r| r.min.y >= row.max.y - 1.0 && r.min.x < row.max.x && r.max.x > row.min.x)
+    };
+    let mut field = None;
+    for _ in 0..400 {
+        field = search(&h);
+        if field.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        h.run_steps(1);
+    }
+    let field = field.expect("the list's search box");
+    click(&mut h, field.center());
+    h.run_steps(3);
+    h.run_steps(3);
+    assert!(listed(&h), "clicking its search box keeps it open");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    {
+        let d = h.state_mut().comment_props.as_mut().expect("open");
+        d.edited.face = Some("Inter-Regular".into());
+        d.edited.font_size = Some(16.0);
+    }
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert_eq!(face(&h).as_deref(), Some("Inter-Regular"), "the box is drawn in the chosen face");
+    let s = h.state();
+    assert_eq!(s.session.get(s.views[0].id).unwrap().can_undo(), Some("Change comment properties"), "one undo step");
+    h.state_mut().open_comment_props(0, 0);
+    h.run_steps(2);
+    assert!(shown(&h).is_some_and(|v| v.starts_with("Inter")), "the chosen face: {:?}", shown(&h));
+    h.state_mut().comment_props.as_mut().expect("open").edited.face = None;
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    assert_eq!(face(&h), None, "back to the standard font");
+}

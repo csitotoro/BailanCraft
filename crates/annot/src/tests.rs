@@ -3112,3 +3112,32 @@ fn acrobat_typewriter_text_sized_to_its_line_grows_along_it() {
     assert!((r[3] - (300.0 + long)).abs() < 0.01 && r[1] < 300.0 - 10.0, "longer from where the line starts: {r:?}");
     assert!((r[2] - (200.0 + deep)).abs() < 0.01, "the edge shown on top kept: {r:?}");
 }
+
+/// BailanCraft: an Acrobat text box drawn in an installed face its rich text names shows that
+/// face as its own (Comment Properties and the Fill & Sign font list start from it). A face
+/// chosen for it, the standard font too, stays chosen when its text is edited afterwards.
+#[test]
+fn an_acrobat_text_box_shows_its_face_and_keeps_the_one_chosen() {
+    assert!(pdfcraft_fonts::register_face(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").to_vec()).is_some());
+    let mut doc = fixture();
+    let mut typed = new(0, Shape::Typewriter { rect: [100.0, 400.0, 300.0, 440.0], font_size: 12.0 });
+    typed.contents = "เรียน ผู้จัดการ".into();
+    let t = add_annotation(&mut doc, &typed, &meta("t")).unwrap();
+    let r = annots(&doc, page_refs(&doc).unwrap()[0])[t].as_ref().expect("an indirect annotation");
+    // As Acrobat writes it: its face named in its rich text only.
+    doc.update_dict(r, |d| {
+        d.remove(b"BCFace");
+        d.set(b"DS".to_vec(), PdfString::text("font: 'Inter-Regular' ,sans-serif 12.00pt;color:#000000"));
+        d.set(b"RC".to_vec(), PdfString::text("<body><p>เรียน ผู้จัดการ</p></body>"));
+    })
+    .unwrap();
+    assert_eq!(info::props(&doc, 0, t).unwrap().face.as_deref(), Some("Inter-Regular"), "the face it is drawn in");
+    set_font_face(&mut doc, 0, t, None, &meta("")).unwrap();
+    assert_eq!(info::props(&doc, 0, t).unwrap().face, None, "the standard font, as chosen");
+    set_contents(&mut doc, 0, t, "เรียน ผู้จัดการฝ่าย", &meta("")).unwrap();
+    assert_eq!(info::props(&doc, 0, t).unwrap().face, None, "still the standard font after an edit");
+    // Not Thai: nothing to take up (the standard font draws it).
+    doc.update_dict(r, |d| d.set(b"DS".to_vec(), PdfString::text("font: 'Inter-Regular' 12pt"))).unwrap();
+    set_contents(&mut doc, 0, t, "Dear manager", &meta("")).unwrap();
+    assert_eq!(info::props(&doc, 0, t).unwrap().face, None);
+}

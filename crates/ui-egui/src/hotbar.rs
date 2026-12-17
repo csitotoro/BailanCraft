@@ -452,6 +452,7 @@ fn active_tool_controls(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens, ve
                 #[cfg(not(target_arch = "wasm32"))]
                 let chosen = {
                     ui.separator();
+                    ui.label(egui::RichText::new(tl!("Font")).font(theme::semibold(12.0)));
                     fill_text_font_list(ui, current.as_deref())
                 };
                 #[cfg(target_arch = "wasm32")]
@@ -973,10 +974,9 @@ mod tests {
 
 /// BailanCraft: Fill & Sign's font list for typed text, in the Font size popup: Helvetica (with
 /// Thai in the Thai face) or a face installed on this computer. `current` is shown as chosen.
-/// The choice, if one was made (`Some(None)`: Helvetica).
+/// The choice, if one was made (`Some(None)`: Helvetica). Comment Properties lists it too.
 #[cfg(not(target_arch = "wasm32"))]
-fn fill_text_font_list(ui: &mut egui::Ui, current: Option<&str>) -> Option<Option<String>> {
-    ui.label(egui::RichText::new(tl!("Font")).font(theme::semibold(12.0)));
+pub(crate) fn fill_text_font_list(ui: &mut egui::Ui, current: Option<&str>) -> Option<Option<String>> {
     let mut chosen: Option<Option<String>> = None;
     if ui.selectable_label(current.is_none(), "Helvetica").clicked() {
         chosen = Some(None);

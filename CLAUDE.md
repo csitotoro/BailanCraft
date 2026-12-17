@@ -86,7 +86,9 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   needs the face installed.
   Fill & Sign text (FreeText) takes one too: `Style.face` / `/BCFace`, drawn by `thai_draw::show_line_in`
   (face recorded under `PCThaiFace` for `materialize`), set with `Edit::FontFaceAnnotation`; its
-  list is in the Font size popup of the Fill & Sign bar.
+  list is in the Font size popup of the Fill & Sign bar, and in Comment Properties' Font row for
+  any text box (`comment_props`; a box without `/BCFace` shows the installed face its `/DS`
+  names, and choosing a face rewrites the rich text so that one isn't taken up again).
   Acrobat FreeTexts: their own `/Rotate` (typed in a turned view) turns the lines like
   `/PCTextRotate` (`appearance::text_turn`); editing Thai in one adopts the face its `/DS` names
   when installed (`modify::named_faces` → `/BCFace`); a box refit is kept on the page and then

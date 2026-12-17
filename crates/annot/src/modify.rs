@@ -212,7 +212,7 @@ pub(crate) fn named_faces(d: &Dict) -> Vec<String> {
 
 /// BailanCraft: the installed face to keep as `/BCFace` for FreeText `d` showing Thai `text`
 /// when its rich text, about to be rewritten, names one ([`named_faces`]) and it has none yet.
-fn adopted_face(d: &Dict, text: &str) -> Option<String> {
+pub(crate) fn adopted_face(d: &Dict, text: &str) -> Option<String> {
     if d.contains(b"BCFace") || !pdfcraft_fonts::thai_draw::has_thai(text) {
         return None;
     }
@@ -1000,6 +1000,11 @@ pub fn set_font_face(doc: &mut Document, page: usize, index: usize, face: Option
             None => {
                 d.remove(b"BCFace");
             }
+        }
+        // BailanCraft: the rich text names the standard font from now on, so a face its rich
+        // text named (an Acrobat box's) isn't taken up again when its text is edited.
+        if d.contains(b"RC") || d.contains(b"DS") {
+            rich_text(d);
         }
         touch(d, meta);
     })?;

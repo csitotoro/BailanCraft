@@ -188,6 +188,20 @@ impl PdfCraftApp {
     }
 }
 
+/// BailanCraft: an installed face's name as the font list shows it ("TH SarabunPSK Bold"), from
+/// its PostScript name; a copy that names itself by that PostScript name doesn't count.
+#[cfg(not(target_arch = "wasm32"))]
+fn face_name(postscript: &str) -> String {
+    let named = |f: &&pdfcraft_fonts::system_faces::SystemFace| f.postscript == postscript && !f.full_name.is_empty();
+    let faces = pdfcraft_fonts::system_faces::installed();
+    faces
+        .iter()
+        .filter(named)
+        .find(|f| f.full_name != postscript)
+        .or_else(|| faces.iter().find(named))
+        .map_or_else(|| postscript.to_owned(), |f| f.full_name.clone())
+}
+
 /// The border shape `p` draws: a Thickness of 0 takes an oval or a circle away with the line, as
 /// the toolbar's Border ▸ None does.
 fn drawn_border_shape(p: &CommentProps) -> Option<pdfcraft_engine::BorderShape> {
@@ -276,6 +290,10 @@ fn changes(o: &CommentProps, e: &CommentProps, page: usize, index: usize, t: &Co
         && let Some(size) = e.font_size.filter(|s| Some(*s) != o.font_size)
     {
         out.push(Edit::FontSizeAnnotation { page, index, size });
+    }
+    // BailanCraft: the font, after the size (both refit the box to the text).
+    if t.restylable && t.font_size.is_some() && e.face != o.face {
+        out.push(Edit::FontFaceAnnotation { page, index, face: e.face.clone() });
     }
     if t.restylable && t.font_size.is_some() && e.border_color != o.border_color {
         out.push(Edit::BorderColorAnnotation { page, index, color: e.border_color });
@@ -398,6 +416,27 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
                     if let Some(size) = e.font_size.as_mut() {
                         ui.label(tl!("Font size"));
                         ui.add(egui::DragValue::new(size).range(1.0..=400.0).speed(0.5).suffix(" pt"));
+                        ui.end_row();
+                    }
+                    // BailanCraft: text boxes, typewriter text and callouts: Helvetica (Thai in the
+                    // Thai face) or a face installed on this computer, as Fill & Sign lists them.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if e.font_size.is_some() {
+                        let label = ui.label(tl!("Font"));
+                        let shown = e.face.as_deref().map_or_else(|| "Helvetica".to_owned(), face_name);
+                        craft_ui::ComboBox::from_id_salt("text-face")
+                            .selected_text(shown)
+                            .width(220.0)
+                            // Its search box takes clicks; a choice closes the list.
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show_ui(ui, |ui| {
+                                ui.set_min_width(260.0);
+                                if let Some(face) = crate::hotbar::fill_text_font_list(ui, e.face.as_deref()) {
+                                    e.face = face;
+                                }
+                            })
+                            .response
+                            .labelled_by(label.id);
                         ui.end_row();
                     }
                     // One opacity for the whole comment, or each part's of its own: a text box's
