@@ -87,6 +87,10 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   Fill & Sign text (FreeText) takes one too: `Style.face` / `/BCFace`, drawn by `thai_draw::show_line_in`
   (face recorded under `PCThaiFace` for `materialize`), set with `Edit::FontFaceAnnotation`; its
   list is in the Font size popup of the Fill & Sign bar.
+  Acrobat FreeTexts: their own `/Rotate` (typed in a turned view) turns the lines like
+  `/PCTextRotate` (`appearance::text_turn`); editing Thai in one adopts the face its `/DS` names
+  when installed (`modify::named_faces` → `/BCFace`); a box refit is kept on the page and then
+  draws its lines smaller (`/PCTextShrink`).
 - Word PDFs: `/ToUnicode` maps the NIKHAHIT of ำ to a space (`restore_blank_glyphs`), lines sit in
   one-line clips (`place::clipped_out` draws the rewrite on top), shifted marks use U+F700–F71A
   (`fonts::thai_text`).

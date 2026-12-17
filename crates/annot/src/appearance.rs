@@ -366,8 +366,56 @@ fn stamp_turn(d: &Dict) -> i64 {
 
 /// The page `/Rotate` a text box's or Fill & Sign text's lines are turned back by
 /// (`/PCTextRotate`, written when it is added to a turned page).
+/// BailanCraft: Acrobat keeps the same turn of a FreeText as its own `/Rotate` (text typed on a
+/// turned page or a turned view, e.g. a landscape form scanned onto a portrait page); its
+/// appearance `/Matrix` is the one [`pdfcraft_model::view_matrix_for`] gives for that turn. A
+/// rewrite that ignored it laid the lines out across the box.
 pub(crate) fn text_turn(d: &Dict) -> i64 {
-    d.get(b"PCTextRotate").and_then(Object::as_int).unwrap_or(0).rem_euclid(360) / 90 * 90
+    let acrobat = || d.get(b"Rotate").filter(|_| d.name(b"Subtype") == Some(b"FreeText".as_slice()));
+    d.get(b"PCTextRotate").or_else(acrobat).and_then(Object::as_int).unwrap_or(0).rem_euclid(360) / 90 * 90
+}
+
+/// BailanCraft: how a FreeText's appearance lays its text out: in its installed face (`/BCFace`),
+/// shaped where it has Thai, else in Helvetica. Re-fitting the box measures with this too, so the
+/// box holds the lines that are drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct TextLayout {
+    pub face: Option<pdfcraft_fonts::ShapedScript>,
+    pub thai: bool,
+}
+
+impl TextLayout {
+    pub(crate) fn of(d: &Dict, text: &str) -> TextLayout {
+        let face_name = d.get(b"BCFace").and_then(Object::as_string).map(PdfString::to_text).filter(|s| !s.is_empty());
+        let face = face_name.as_deref().and_then(pdfcraft_fonts::installed_face);
+        TextLayout { face, thai: face.is_some() || (thai_draw::available() && thai_draw::has_thai(text)) }
+    }
+
+    pub(crate) fn measure(&self, s: &str, size: f64) -> f64 {
+        if self.thai { thai_draw::width_in(self.face, s, size, text_width) } else { text_width(s, size) }
+    }
+
+    pub(crate) fn wrap(&self, text: &str, size: f64, width: f64) -> Vec<String> {
+        if self.thai { thai_draw::wrap(text, size, width, |s, z| self.measure(s, z)) } else { wrap(text, size, width) }
+    }
+}
+
+/// BailanCraft: set on a FreeText whose box was kept on the page when its text needed more room:
+/// its lines are drawn smaller to fit (see [`shrunk_to_fit`]).
+pub(crate) const SHRINK_KEY: &[u8] = b"PCTextShrink";
+
+/// The largest text size, at most `size` and no less than 4 pt, at which `text` wrapped `width`
+/// wide takes no more than `height` (lines 1.2 sizes apart, as drawn).
+pub(crate) fn shrunk_to_fit(layout: &TextLayout, text: &str, size: f64, width: f64, height: f64) -> f64 {
+    let mut z = size;
+    for _ in 0..16 {
+        let need = layout.wrap(text, z, width).len().max(1) as f64 * z * 1.2;
+        if !need.is_finite() || need <= height || z <= 4.0 {
+            break;
+        }
+        z = (z * (height / need).clamp(0.5, 0.995)).max(4.0);
+    }
+    z
 }
 
 /// A FreeText's `/RD`: how far its text box lies inside `/Rect` from the left, bottom, right and
@@ -1076,6 +1124,13 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
     let text = d.get(b"Contents").and_then(|o| o.as_string()).map(PdfString::to_text).unwrap_or_default();
     let pad = 2.0 + bw;
     let width = (rect[2] - rect[0] - 2.0 * pad).max(1.0);
+    // BailanCraft: a box that could not grow for its lines (`/PCTextShrink`, at the page's edge)
+    // draws them smaller until they fit, as Acrobat's own appearance squeezed them into `/Rect`.
+    let size = if matches!(d.get(SHRINK_KEY), Some(Object::Bool(true))) {
+        shrunk_to_fit(&TextLayout::of(d, &text), &text, size, width, rect[3] - rect[1] - 2.0 * pad - 2.0)
+    } else {
+        size
+    };
     // In an oval or a circle the lines are centred in the text box, up and down too.
     let round = shape != crate::BorderShape::Rectangle;
     let q = if round { 1 } else { d.int(b"Q").unwrap_or(0) };
@@ -1098,10 +1153,10 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
     // BailanCraft: an installed face chosen for the text (`/BCFace`) draws all of it, Latin too.
     // Without the face on this computer the text is drawn as before.
     let face_name = d.get(b"BCFace").and_then(Object::as_string).map(PdfString::to_text).filter(|s| !s.is_empty());
-    let face = face_name.as_deref().and_then(pdfcraft_fonts::installed_face);
-    let thai = face.is_some() || (thai_draw::available() && thai_draw::has_thai(&text));
-    let measure = |s: &str, z: f64| if thai { thai_draw::width_in(face, s, z, text_width) } else { text_width(s, z) };
-    let lines = if thai { thai_draw::wrap(&text, size, width, measure) } else { wrap(&text, size, width) };
+    let layout = TextLayout::of(d, &text);
+    let (face, thai) = (layout.face, layout.thai);
+    let measure = |s: &str, z: f64| layout.measure(s, z);
+    let lines = layout.wrap(&text, size, width);
     let mut glyphs = thai_draw::Glyphs::new();
     let mut thai_lines: Vec<String> = Vec::new();
     let mut y = rect[3] - pad - size * 0.9;

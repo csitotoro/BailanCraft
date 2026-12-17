@@ -158,6 +158,36 @@ pub fn with_replies_and_popups(doc: &Document, list: &[Object], doomed: impl Int
     going
 }
 
+/// BailanCraft: box `fit` cut back to the page's `crop`, or to the box `old` it replaces where that
+/// already reached further. A box cut to nothing keeps `fit`.
+fn keep_on_page(fit: [f64; 4], crop: [f64; 4], old: [f64; 4]) -> [f64; 4] {
+    let (crop, old) = (normalize(crop), normalize(old));
+    let lo = |i: usize| crop[i].min(old[i]);
+    let hi = |i: usize| crop[i].max(old[i]);
+    let out = [fit[0].max(lo(0)), fit[1].max(lo(1)), fit[2].min(hi(2)), fit[3].min(hi(3))];
+    if out.iter().all(|v| v.is_finite()) && out[2] - out[0] >= 1.0 && out[3] - out[1] >= 1.0 { out } else { fit }
+}
+
+/// BailanCraft: the faces a FreeText made elsewhere names for its text, best first: the family of
+/// its default style (`/DS` "font: 'TH SarabunPSK' ,sans-serif 14pt"), its bold face first when
+/// its rich text is bold throughout. Names are as [`pdfcraft_fonts::installed_face`] takes them.
+pub(crate) fn named_faces(d: &Dict) -> Vec<String> {
+    let Some(ds) = d.get(b"DS").and_then(Object::as_string).map(PdfString::to_text) else { return Vec::new() };
+    let Some(at) = ds.find("font:") else { return Vec::new() };
+    let rest = ds.get(at + 5..).unwrap_or_default().trim_start();
+    let family = match rest.chars().next() {
+        Some(q @ ('\'' | '"')) => rest.get(1..).and_then(|r| r.split(q).next()),
+        _ => rest.split([' ', ',', ';']).next(),
+    };
+    let family: String = family.unwrap_or_default().split_whitespace().collect();
+    if family.is_empty() || family.len() > 64 {
+        return Vec::new();
+    }
+    let rc: String = d.get(b"RC").and_then(Object::as_string).map(PdfString::to_text).unwrap_or_default().split_whitespace().collect();
+    let bold = rc.contains("font-weight:bold") && !rc.contains("font-weight:normal");
+    if bold { vec![format!("{family}-Bold"), family] } else { vec![family] }
+}
+
 /// Change a comment's text. Text boxes are redrawn to show it, and their rectangle follows the
 /// new text: the wrap width and top edge stay, the height fits the wrapped lines. A circle snug
 /// around its text stays snug around the new text, centred where it was.
@@ -166,7 +196,17 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
     let d = annot_dict(doc, r);
     let free_text = d.name(b"Subtype") == Some(b"FreeText");
     let snug = free_text && is_snug(&d);
+    // BailanCraft: Thai typed in another program's text box keeps that program's face when this
+    // computer has it (Acrobat's "TH SarabunPSK"), instead of the bundled Thai face, whose wider
+    // letters re-wrap the lines. The rich text naming it is rewritten below, so the face is kept
+    // as `/BCFace`.
+    let adopt = (free_text && !d.contains(b"BCFace") && pdfcraft_fonts::thai_draw::has_thai(text))
+        .then(|| named_faces(&d).into_iter().find(|f| pdfcraft_fonts::installed_face(f).is_some()))
+        .flatten();
     doc.update_dict(r, |d| {
+        if let Some(face) = &adopt {
+            d.set(b"BCFace".to_vec(), PdfString::text(face));
+        }
         d.set(b"Contents".to_vec(), PdfString::text(text));
         // The rich-text version follows the new plain text (text boxes), or would contradict it.
         if free_text {
@@ -189,6 +229,25 @@ pub fn set_contents(doc: &mut Document, page: usize, index: usize, text: &str, m
             let circle = text_box_of(&d).filter(|_| BorderShape::of(&d) == BorderShape::Circle);
             fitted_box(doc, r, text).map(|fit| circle.map_or(fit, |old| [fit[0], fit[1].min(old[1]), fit[2], fit[3]]))
         };
+        // BailanCraft: a box grown for more lines stays on the page (or within where it already
+        // was): text that needs more room runs past its edge, as in Acrobat, rather than the box
+        // leaving the page.
+        let crop = pdfcraft_model::pages(doc).get(page).map(|p| p.crop(doc));
+        let old = text_box_of(&annot_dict(doc, r));
+        let kept = match (fit, crop, old) {
+            (Some(f), Some(c), Some(o)) => Some(keep_on_page(f, c, o)),
+            (fit, ..) => fit,
+        };
+        // Cut back, its lines are drawn smaller to fit (`/PCTextShrink`); otherwise at their size.
+        let cut = matches!((fit, kept), (Some(f), Some(k)) if f.iter().zip(k).any(|(a, b)| (a - b).abs() > 0.01));
+        doc.update_dict(r, |d| {
+            if cut {
+                d.set(appearance::SHRINK_KEY.to_vec(), Object::Bool(true));
+            } else {
+                d.remove(appearance::SHRINK_KEY);
+            }
+        })?;
+        let fit = kept;
         match fit {
             Some(rect) => apply_text_box(doc, r, rect, meta, true)?,
             None => draw_appearance(doc, r)?,
@@ -224,8 +283,22 @@ fn fitted_box(doc: &Document, r: ObjRef, text: &str) -> Option<[f64; 4]> {
         let longest = text.lines().map(|l| appearance::text_width(l, size)).fold(0.0, f64::max);
         (longest + 2.0 * pad + 4.0).clamp(40.0, 300.0)
     };
-    let lines = appearance::wrap(text, size, (w - 2.0 * pad).max(1.0)).len().max(1) as f64;
-    Some([x0, top - lines * size * 1.2 - 2.0 * pad - 2.0, x0 + w, top])
+    // BailanCraft: measured as the appearance draws it (Thai shaped, an installed face's widths),
+    // so the box holds the lines drawn. On a turned box (Acrobat's `/Rotate`, `/PCTextRotate`)
+    // the lines run along the box as shown, and stack from the edge shown on top: the right one
+    // at 270°, the left at 90°, the bottom at 180°.
+    let layout = appearance::TextLayout::of(&d, text);
+    let turn = if d.contains(b"CL") { 0 } else { appearance::text_turn(&d) };
+    let (y0, h) = (tb[1].min(tb[3]), (tb[3] - tb[1]).abs());
+    let along = if matches!(turn, 90 | 270) { h } else { w };
+    let lines = layout.wrap(text, size, (along - 2.0 * pad).max(1.0)).len().max(1) as f64;
+    let deep = lines * size * 1.2 + 2.0 * pad + 2.0;
+    Some(match turn {
+        270 => [x0 + w - deep, y0, x0 + w, y0 + h],
+        90 => [x0, y0, x0 + deep, y0 + h],
+        180 => [x0, y0, x0 + w, y0 + deep],
+        _ => [x0, top - deep, x0 + w, top],
+    })
 }
 
 /// Reply to a comment; returns the reply's index in the page's `/Annots`.
@@ -457,8 +530,9 @@ pub(crate) fn shape_text_box(d: &mut Dict, tb: [f64; 4], shape: BorderShape, wid
 fn text_extent(d: &Dict, wrap: f64) -> [f64; 2] {
     let text = d.get(b"Contents").and_then(|o| o.as_string()).map(PdfString::to_text).unwrap_or_default();
     let (_, size) = appearance::parse_da(d);
-    let lines = appearance::wrap(&text, size, wrap.max(1.0));
-    let widest = lines.iter().map(|l| appearance::text_width(l, size)).fold(0.0, f64::max);
+    let layout = appearance::TextLayout::of(d, &text);
+    let lines = layout.wrap(&text, size, wrap.max(1.0));
+    let widest = lines.iter().map(|l| layout.measure(l, size)).fold(0.0, f64::max);
     [widest, lines.len().max(1) as f64 * size * 1.2]
 }
 

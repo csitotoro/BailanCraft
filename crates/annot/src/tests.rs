@@ -2938,3 +2938,94 @@ fn fill_sign_text_in_an_installed_face() {
     assert!(set_font_face(&mut doc, 0, t, Some("NoSuchFace-Regular"), &meta("t")).is_err());
     assert_eq!(list(&doc, 0)[t], before);
 }
+
+/// The `/Matrix` of an annotation's normal appearance.
+fn ap_matrix(doc: &Document, d: &Dict) -> Option<Vec<f64>> {
+    let n = d.get(b"AP").map(|a| doc.resolve(a)).and_then(|a| a.as_dict().and_then(|a| a.reference(b"N")))?;
+    let obj = doc.get(n);
+    let Object::Stream(s) = &*obj else { return None };
+    Some(s.dict.get(b"Matrix")?.as_array()?.iter().filter_map(Object::as_f64).collect())
+}
+
+/// BailanCraft: Acrobat keeps a FreeText typed in a turned view as `/Rotate 270` (a landscape
+/// form scanned onto a portrait page). Editing its text keeps the lines turned as Acrobat drew
+/// them; it used to lay them out across the box, a quarter turn off.
+#[test]
+fn an_acrobat_text_box_keeps_its_turn_when_edited() {
+    let mut doc = fixture();
+    let t = add_annotation(&mut doc, &new(0, Shape::Typewriter { rect: [100.0, 400.0, 130.0, 600.0], font_size: 12.0 }), &meta("t")).unwrap();
+    let r = annots(&doc, page_refs(&doc).unwrap()[0])[t].as_ref().expect("an indirect annotation");
+    doc.update_dict(r, |d| {
+        d.remove(b"PCTextRotate");
+        d.set(b"Rotate".to_vec(), Object::Int(270));
+    })
+    .unwrap();
+    set_contents(&mut doc, 0, t, "เรียน ผู้จัดการ", &meta("")).unwrap();
+    let d = &list(&doc, 0)[t];
+    assert_eq!(ap_matrix(&doc, d).map(|m| m[..4].to_vec()), Some(vec![0.0, -1.0, 1.0, 0.0]), "turned like Acrobat's");
+    assert_eq!(d.get(b"Rotate").and_then(Object::as_int), Some(270), "the turn is kept");
+    // The lines run down the page, so the box keeps its length and the edge shown on top (its
+    // right one); it used to grow up the page as if the lines ran across.
+    let r = rect(d);
+    assert!((r[1] - 400.0).abs() < 0.01 && (r[3] - 600.0).abs() < 0.01 && (r[2] - 130.0).abs() < 0.01, "{r:?}");
+    assert!(r[0] < r[2] && r[0] > 100.0 - 20.0, "as deep as its lines: {r:?}");
+    assert_eq!(ap_matrix(&doc, d), Some(vec![0.0, -1.0, 1.0, 0.0, r[0], 600.0]));
+    // Near the page's left edge, more lines than fit stay on the page: the box stops at the edge.
+    let near = add_annotation(&mut doc, &new(0, Shape::Typewriter { rect: [5.0, 400.0, 60.0, 600.0], font_size: 12.0 }), &meta("n")).unwrap();
+    let r = annots(&doc, page_refs(&doc).unwrap()[0])[near].as_ref().expect("an indirect annotation");
+    doc.update_dict(r, |d| {
+        d.remove(b"PCTextRotate");
+        d.set(b"Rotate".to_vec(), Object::Int(270));
+    })
+    .unwrap();
+    set_contents(&mut doc, 0, near, &["บรรทัด"; 6].join("\n"), &meta("")).unwrap();
+    let r = rect(&list(&doc, 0)[near]);
+    assert!(r[0] >= 0.0 && (r[2] - 60.0).abs() < 0.01, "kept on the page: {r:?}");
+    // ... and its lines are drawn smaller, so all six still show in the box.
+    let d = &list(&doc, 0)[near];
+    assert_eq!(d.get(b"PCTextShrink"), Some(&Object::Bool(true)));
+    let ap = ap_content(&doc, d);
+    let tf: Vec<f64> = ap.split(" Tf").filter_map(|s| s.rsplit(' ').next()?.parse().ok()).collect();
+    assert!(tf.iter().any(|z| *z < 12.0 && *z >= 4.0), "drawn smaller: {tf:?}");
+    let rows = ap.matches(" Tm").count();
+    assert!(rows >= 6, "every line drawn: {rows}\n{ap}");
+    // Text that fits again is drawn at its size.
+    set_contents(&mut doc, 0, near, "บรรทัด", &meta("")).unwrap();
+    assert_eq!(list(&doc, 0)[near].get(b"PCTextShrink"), None);
+    // Only a FreeText's /Rotate turns its text: a square's says nothing about lines.
+    let mut sq = Dict::new();
+    sq.set(b"Subtype".to_vec(), Object::name("Square"));
+    sq.set(b"Rotate".to_vec(), Object::Int(90));
+    assert_eq!(appearance::text_turn(&sq), 0);
+    // BailanCraft's own key still wins.
+    let mut both = Dict::new();
+    both.set(b"Subtype".to_vec(), Object::name("FreeText"));
+    both.set(b"Rotate".to_vec(), Object::Int(90));
+    both.set(b"PCTextRotate".to_vec(), Object::Int(180));
+    assert_eq!(appearance::text_turn(&both), 180);
+}
+
+/// BailanCraft: the face a FreeText from Acrobat names for its text, read from its default style
+/// and rich text, so editing Thai in it keeps that face where it is installed.
+#[test]
+fn an_acrobat_text_box_names_its_face() {
+    let dict = |ds: &str, rc: Option<&str>| {
+        let mut d = Dict::new();
+        d.set(b"Subtype".to_vec(), Object::name("FreeText"));
+        d.set(b"DS".to_vec(), PdfString::text(ds));
+        if let Some(rc) = rc {
+            d.set(b"RC".to_vec(), PdfString::text(rc));
+        }
+        d
+    };
+    let bold = "<body><p><span style=\"font-family:'TH SarabunPSK';font-weight: bold\">ขอ</span></p></body>";
+    assert_eq!(modify::named_faces(&dict("font: 'TH SarabunPSK' ,sans-serif 14.00pt;color:#FF0000", Some(bold))), ["THSarabunPSK-Bold", "THSarabunPSK"]);
+    assert_eq!(modify::named_faces(&dict("font: 'TH SarabunPSK' ,sans-serif 14pt", None)), ["THSarabunPSK"]);
+    assert_eq!(modify::named_faces(&dict("font: Helvetica 12pt; text-align:left", None)), ["Helvetica"]);
+    let mixed = "<span style=\"font-weight:bold\">a</span><span style=\"font-weight:normal\">b</span>";
+    assert_eq!(modify::named_faces(&dict("font: \"Cordia New\" 16pt", Some(mixed))), ["CordiaNew"], "bold only when all of it is");
+    for odd in ["", "color:#000", "font: ''", "font:"] {
+        assert!(modify::named_faces(&dict(odd, None)).is_empty(), "{odd:?}");
+    }
+    assert!(modify::named_faces(&Dict::new()).is_empty());
+}
