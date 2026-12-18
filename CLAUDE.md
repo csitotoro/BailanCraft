@@ -54,7 +54,8 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   1.100.0 with the wasm32 target and cargo-deny 0.20.2 are installed here). Test modules go last
   in a file (`items_after_test_module`); desktop-only code is `#[cfg(not(target_arch = "wasm32"))]`;
   a new asset `LICENSE.txt`, or an edit to `NOTICE` or one listed in `LICENSES.toml`, needs its
-  sha256 there; new RustSec advisories are fixed with `cargo update -p <crate>` (or ignored in
+  sha256 there; new RustSec advisories are fixed with `cargo update -p <crate>` (then run clippy again: an update can
+  deprecate a method, as crypto-bigint 0.7.12 did) (or ignored in
   `deny.toml` with a reason, as upstream does).
 
 ## Windows installer
