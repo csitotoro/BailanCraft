@@ -16,7 +16,7 @@ sha256 = "cd7032ea33b71427f188e34ffb4aee9d6868a57fd196037c5c8b2be03a2a0352"
 [[document]]
 source = "NOTICE"
 destination = "NOTICE"
-sha256 = "9f854f730719af962cd840529324d089e05e68a30bd245c50e33f96e009b4314"
+sha256 = "29513afb66a0ff9cd549cea0806a2b94bb5eb328bf47944e30685fcb3188ee02"
 
 [[document]]
 source = "assets/app-icon/LICENSE-document.txt"
@@ -26,7 +26,7 @@ sha256 = "64a3137e3d5cc41e5b78d2ad8dd9ddddd6588283f9f7b3128aa6a8a50852fb9a"
 [[document]]
 source = "assets/app-icon/LICENSE.txt"
 destination = "assets/app-icon/LICENSE.txt"
-sha256 = "b768acafe6cbad8247eedf86b5b5381feefcd4ee0f8c7808b86811bc687cf37b"
+sha256 = "aac163add69230bc2ccfdfd241e9e3c8abf09d22ce2a3ddf9aaf68667ed6173b"
 
 [[document]]
 source = "assets/fonts/OFL-DancingScript.txt"
@@ -48,6 +48,17 @@ source = "assets/icons/LICENSE-lucide.txt"
 destination = "assets/icons/LICENSE-lucide.txt"
 sha256 = "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
 
+# BailanCraft: the fork's own assets (licensed like the project).
+[[document]]
+source = "assets/quick-cat/LICENSE.txt"
+destination = "assets/quick-cat/LICENSE.txt"
+sha256 = "89bf2269bfce808896066e698644fa33784e3e0297eaebc24d08c842659560be"
+
+[[document]]
+source = "assets/quick-tools/LICENSE.txt"
+destination = "assets/quick-tools/LICENSE.txt"
+sha256 = "d60b08d6505902e28b1619bb5c993e28dedcada8d64591e370414fa8e798d1f7"
+
 [[document]]
 source = "docs/brand/LICENSE-brand.txt"
 destination = "docs/brand/LICENSE-brand.txt"
@@ -59,6 +70,13 @@ licences = ["BSD-3-Clause"]
 destination = "licenses/CMap-LICENSE.txt"
 sha256 = "742665db9c8e1bc72603c6d319ca3e90b83bd6d95202f0cd4ef11068a07a9c29"
 origin = "https://static.crates.io/crates/hayro-cmap/hayro-cmap-0.1.0.crate#assets/LICENSE.txt"
+
+# BailanCraft: ICU4X's Thai word dictionaries (icu_segmenter) are compiled in.
+[[document]]
+source = "licenses/ICU4X-LICENSE.txt"
+destination = "licenses/ICU4X-LICENSE.txt"
+sha256 = "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+origin = "https://static.crates.io/crates/icu_segmenter_data/icu_segmenter_data-2.3.0.crate#LICENSE"
 
 [[document]]
 source = "licenses/egui-Hack-Regular.txt"

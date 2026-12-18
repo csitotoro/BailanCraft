@@ -44,6 +44,19 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   (steps are `{"tool": ..., "args": {...}, "out": "x.png"}`; `pdfcraft-cli tools` lists tools).
 - Thai test script and outputs live outside the repo in `../BailanCraft-test/`.
 
+## GitHub CI (csitotoro/BailanCraft)
+- The CI gate is `cargo xtask ci` on Ubuntu and Windows with the latest stable Rust (1.100 now;
+  this machine's default is older, so new clippy lints show up only there). It stops at the first
+  failing step: fmt, clippy `-D warnings`, cli-no-default-features, tests, i18n-report, layers,
+  wasm, license-check, deny, parity. It failed at fmt/clippy from 2026-11-10 to 0.18.11.
+- Before a push: `cargo +1.100.0 fmt --all`, `cargo +1.100.0 clippy --workspace --all-targets --
+  -D warnings`, and `cargo +1.100.0 xtask <step>` for license-check, wasm, deny (toolchain
+  1.100.0 with the wasm32 target and cargo-deny 0.20.2 are installed here). Test modules go last
+  in a file (`items_after_test_module`); desktop-only code is `#[cfg(not(target_arch = "wasm32"))]`;
+  a new asset `LICENSE.txt`, or an edit to `NOTICE` or one listed in `LICENSES.toml`, needs its
+  sha256 there; new RustSec advisories are fixed with `cargo update -p <crate>` (or ignored in
+  `deny.toml` with a reason, as upstream does).
+
 ## Windows installer
 - `packaging/windows/bailancraft-package.ps1` builds `dist/bailancraft/*.msi` and a portable zip
   (crt-static build for x86_64-pc-windows-msvc, about 30 min cold). The MSI source is

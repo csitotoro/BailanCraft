@@ -61,6 +61,9 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained; Linux a11y stack via accesskit_unix" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained; Linux a11y stack via accesskit_unix" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; Linux a11y stack via accesskit_unix" },
+    # chrono is unmaintained (no vulnerability, every version affected, no release to move to);
+    # craft-libs and the engine depend on it. Same entry as upstream PdfCraft (#7647).
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; required by craft-libs, no successor chosen upstream (#7647)" },
 ]
 
 # egui's default UI fonts (Ubuntu-Light, Hack, emoji-icon-font): font licences on the AGENTS.md
