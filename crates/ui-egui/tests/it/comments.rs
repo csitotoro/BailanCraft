@@ -4340,7 +4340,8 @@ fn comment_properties_choose_a_text_box_font() {
     };
     h.state_mut().open_comment_props(0, 0);
     h.run_steps(2);
-    let shown = |h: &Harness<'static, PdfCraftApp>| h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.label().as_deref() == Some("Font")).value();
+    let shown =
+        |h: &Harness<'static, PdfCraftApp>| h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.label().as_deref() == Some("Font")).value();
     assert_eq!(shown(&h).as_deref(), Some("Helvetica"));
     // The list opens, and stays open while its search box is clicked.
     let combo = h.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.label().as_deref() == Some("Font")).rect();
@@ -4350,7 +4351,9 @@ fn comment_properties_choose_a_text_box_font() {
     // The installed fonts are found on another thread; then the list has its search box.
     let search = |h: &Harness<'static, PdfCraftApp>| {
         let row = h.get_by_label("Helvetica").rect();
-        h.query_all_by_role(egui::accesskit::Role::TextInput).map(|n| n.rect()).find(|r| r.min.y >= row.max.y - 1.0 && r.min.x < row.max.x && r.max.x > row.min.x)
+        h.query_all_by_role(egui::accesskit::Role::TextInput)
+            .map(|n| n.rect())
+            .find(|r| r.min.y >= row.max.y - 1.0 && r.min.x < row.max.x && r.max.x > row.min.x)
     };
     let mut field = None;
     for _ in 0..400 {

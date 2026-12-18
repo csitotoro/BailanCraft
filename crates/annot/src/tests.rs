@@ -3019,7 +3019,10 @@ fn an_acrobat_text_box_names_its_face() {
         d
     };
     let bold = "<body><p><span style=\"font-family:'TH SarabunPSK';font-weight: bold\">ขอ</span></p></body>";
-    assert_eq!(modify::named_faces(&dict("font: 'TH SarabunPSK' ,sans-serif 14.00pt;color:#FF0000", Some(bold))), ["THSarabunPSK-Bold", "THSarabunPSK"]);
+    assert_eq!(
+        modify::named_faces(&dict("font: 'TH SarabunPSK' ,sans-serif 14.00pt;color:#FF0000", Some(bold))),
+        ["THSarabunPSK-Bold", "THSarabunPSK"]
+    );
     assert_eq!(modify::named_faces(&dict("font: 'TH SarabunPSK' ,sans-serif 14pt", None)), ["THSarabunPSK"]);
     assert_eq!(modify::named_faces(&dict("font: Helvetica 12pt; text-align:left", None)), ["Helvetica"]);
     let mixed = "<span style=\"font-weight:bold\">a</span><span style=\"font-weight:normal\">b</span>";

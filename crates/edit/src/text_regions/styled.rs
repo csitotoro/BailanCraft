@@ -391,9 +391,8 @@ fn is_combining_mark(c: char) -> bool {
 /// and other scripts whose clusters reorder, and bidi or joiner controls. Thai is shaped cluster
 /// by cluster, so a row of Thai may be shaped one run at a time.
 fn shaped_across_runs(text: &str) -> bool {
-    text.chars().any(|c| {
-        matches!(u32::from(c), 0x0590..=0x0dff | 0x0e80..=0x0fff | 0x1780..=0x17ff | 0x200c..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069)
-    })
+    text.chars()
+        .any(|c| matches!(u32::from(c), 0x0590..=0x0dff | 0x0e80..=0x0fff | 0x1780..=0x17ff | 0x200c..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069))
 }
 
 fn validate_contextual_rows(rows: &[Vec<StyledChar>], kept: &[bool]) -> Result<(), EditError> {
@@ -1107,10 +1106,10 @@ pub(crate) fn rewrite_styled_block(
     // table cells as separate lines, each as wide as its text) runs on to the right instead, as
     // a one-row paragraph does.
     let (rows, row_ranges, row_lines, row_soft, row_gap) = {
-        let wrapped = wrap_styled_rows(&chars, width, &measure)?;
+        let wrapped = wrap_styled_rows(&chars, width, measure)?;
         let wide = (p.crop(doc)[2] - 36.0 - (block.rect[0] + dx)).max(width);
         if style.width.is_none() && wrapped.0.len() > block.rows.len() && wide > width && rows_land_on_text(block, lines, dy, wrapped.0.len()) {
-            wrap_styled_rows(&chars, wide, &measure)?
+            wrap_styled_rows(&chars, wide, measure)?
         } else {
             wrapped
         }
@@ -1378,7 +1377,9 @@ fn rows_land_on_text(block: &TextBlock, lines: &[TextLine], dy: f64, rows: usize
     if !(top.is_finite() && bottom.is_finite()) {
         return false;
     }
-    lines.iter().enumerate().filter(|(i, _)| !block.lines.contains(i)).any(|(_, l)| {
-        !l.text.trim().is_empty() && l.rect[0] < block.rect[2] && l.rect[2] > block.rect[0] && l.rect[3] > bottom && l.rect[1] < top
-    })
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !block.lines.contains(i))
+        .any(|(_, l)| !l.text.trim().is_empty() && l.rect[0] < block.rect[2] && l.rect[2] > block.rect[0] && l.rect[3] > bottom && l.rect[1] < top)
 }

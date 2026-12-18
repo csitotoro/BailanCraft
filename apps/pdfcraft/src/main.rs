@@ -305,7 +305,8 @@ fn main() -> eframe::Result {
     let started = Rc::new(Cell::new(false));
     // BailanCraft: the cat draws with OpenGL unless wgpu is asked for by name: wgpu's surfaces on
     // Windows are opaque, which would put the cat on a white square.
-    let first = if choice == RendererChoice::Gl || (quick_cat && choice == RendererChoice::Auto) { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
+    let first =
+        if choice == RendererChoice::Gl || (quick_cat && choice == RendererChoice::Auto) { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
     let result = eframe::run_native(
         pdfcraft_engine::brand::DATA_DIR,
         native_options(launch.integrated, launch.window_controls.is_some(), first, launch.quick_tools, launch.quick_cat),

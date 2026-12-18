@@ -854,7 +854,8 @@ fn a_program_whose_cmap_misreads_the_text_is_told_apart() {
     let text = ['1', '5', '0', 'a', 'b', 'c'];
     let right: Vec<(String, skrifa::GlyphId)> = text.iter().map(|c| (c.to_string(), gid(*c))).collect();
     // Each character drawn with the next one's glyph.
-    let shuffled: Vec<(String, skrifa::GlyphId)> = text.iter().zip(text.iter().cycle().skip(1)).map(|(c, other)| (c.to_string(), gid(*other))).collect();
+    let shuffled: Vec<(String, skrifa::GlyphId)> =
+        text.iter().zip(text.iter().cycle().skip(1)).map(|(c, other)| (c.to_string(), gid(*other))).collect();
     for (mapping, reads) in [(right, true), (shuffled, false)] {
         let mut doc = Document::new_empty();
         let mut fonts = Dict::new();

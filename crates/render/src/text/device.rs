@@ -608,6 +608,35 @@ fn join_thai_mark(drawn: &mut [Drawn], mark: &TextGlyph) -> bool {
     true
 }
 
+impl TextDevice {
+    /// BailanCraft: the character a glyph `/ToUnicode` calls white space really shows, when it has
+    /// an outline and the font program's own `cmap` gives it a character that is not white space.
+    fn inked_blank(&mut self, glyph: &hayro::hayro_interpret::font::OutlineGlyph) -> Option<char> {
+        use skrifa::MetadataProvider as _;
+        if glyph.outline().elements().is_empty() {
+            return None;
+        }
+        let key = glyph.font_cache_key();
+        if !self.font_chars.contains_key(&key) {
+            let mut chars = HashMap::new();
+            if let Some(data) = glyph.font_data()
+                && let Ok(font) = skrifa::FontRef::from_index((*data.data).as_ref(), 0)
+            {
+                for (c, g) in font.charmap().mappings().take(65_535) {
+                    if let Some(c) = char::from_u32(c).filter(|c| !c.is_whitespace() && !c.is_control()) {
+                        chars.entry(g.to_u32()).or_insert(c);
+                    }
+                }
+            }
+            if self.font_chars.len() >= 64 {
+                self.font_chars.clear();
+            }
+            self.font_chars.insert(key, chars);
+        }
+        self.font_chars.get(&key)?.get(&glyph.glyph_id().to_u32()).copied()
+    }
+}
+
 #[cfg(test)]
 mod bailancraft_tests {
     use super::*;
@@ -650,34 +679,5 @@ mod bailancraft_tests {
         assert_eq!(joined(&[("\u{0E4D}", 1.0), ("า", 5.0)]), ["ำ"]);
         assert_eq!(joined(&[("ก", 0.0), ("า", 5.0)]), ["ก", "า"], "SARA AA alone stays");
         assert_eq!(joined(&[("า", 5.0)]), ["า"]);
-    }
-}
-
-impl TextDevice {
-    /// BailanCraft: the character a glyph `/ToUnicode` calls white space really shows, when it has
-    /// an outline and the font program's own `cmap` gives it a character that is not white space.
-    fn inked_blank(&mut self, glyph: &hayro::hayro_interpret::font::OutlineGlyph) -> Option<char> {
-        use skrifa::MetadataProvider as _;
-        if glyph.outline().elements().is_empty() {
-            return None;
-        }
-        let key = glyph.font_cache_key();
-        if !self.font_chars.contains_key(&key) {
-            let mut chars = HashMap::new();
-            if let Some(data) = glyph.font_data()
-                && let Ok(font) = skrifa::FontRef::from_index((*data.data).as_ref(), 0)
-            {
-                for (c, g) in font.charmap().mappings().take(65_535) {
-                    if let Some(c) = char::from_u32(c).filter(|c| !c.is_whitespace() && !c.is_control()) {
-                        chars.entry(g.to_u32()).or_insert(c);
-                    }
-                }
-            }
-            if self.font_chars.len() >= 64 {
-                self.font_chars.clear();
-            }
-            self.font_chars.insert(key, chars);
-        }
-        self.font_chars.get(&key)?.get(&glyph.glyph_id().to_u32()).copied()
     }
 }

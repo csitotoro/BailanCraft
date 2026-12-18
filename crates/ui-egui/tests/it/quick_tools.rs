@@ -463,7 +463,10 @@ fn files_dropped_on_the_cat_offer_the_jobs_that_take_them() {
     assert!(h.query_by_label("Combine PDFs").is_none(), "an image can't be combined as a PDF");
     h.get_by_label("Images to PDF").click();
     h.run_steps(3);
-    assert_eq!(launched(&h), [vec!["--quick-tools".to_string(), "--quick-task".into(), "images-to-pdf".into(), image.to_string_lossy().into_owned()]]);
+    assert_eq!(
+        launched(&h),
+        [vec!["--quick-tools".to_string(), "--quick-task".into(), "images-to-pdf".into(), image.to_string_lossy().into_owned()]]
+    );
 
     // A job done in BailanCraft opens it on the PDF.
     let pdf = fixture_file("cat-sign");
@@ -472,7 +475,10 @@ fn files_dropped_on_the_cat_offer_the_jobs_that_take_them() {
     assert!(h.query_by_label("Images to PDF").is_none());
     h.get_by_label("Fill & Sign").click();
     h.run_steps(3);
-    assert_eq!(launched(&h).last().cloned(), Some(vec!["--new-window".to_string(), "--quick-task".into(), "fill-sign".into(), pdf.to_string_lossy().into_owned()]));
+    assert_eq!(
+        launched(&h).last().cloned(),
+        Some(vec!["--new-window".to_string(), "--quick-task".into(), "fill-sign".into(), pdf.to_string_lossy().into_owned()])
+    );
 }
 
 #[test]

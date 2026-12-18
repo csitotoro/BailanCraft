@@ -10814,7 +10814,8 @@ fn thai_typed_into_a_row_of_several_runs_is_shaped_run_by_run() {
         return;
     }
     let content = "BT /F1 12 Tf 14 TL 72 700 Td (Term of payment) Tj T* (Pay in ) Tj 1 0 0 rg (twelve parts) Tj ET";
-    for edits in [vec![("Pay", "แบ่งชำระ")], vec![("Pay", "แบ่งชำระ"), ("twelve parts", "12 งวด น้ำ")], vec![("twelve", "สิบสอง")]] {
+    for edits in [vec![("Pay", "แบ่งชำระ")], vec![("Pay", "แบ่งชำระ"), ("twelve parts", "12 งวด น้ำ")], vec![("twelve", "สิบสอง")]]
+    {
         let mut doc = embedded_program_page(content, "Inter-Regular");
         let block = text::text_blocks(&doc, 0).unwrap()[0].clone();
         assert!(block.lines.len() >= 3, "the second row is two runs: {:?}", block.rows);
@@ -10869,7 +10870,8 @@ fn a_row_word_clips_to_its_own_height_is_rewritten_where_it_shows() {
     text::rewrite_block(&mut doc, 0, 0, Some(&draft), &text::BlockStyle::default()).unwrap();
     let doc = reopen(&doc);
     let page = pdfcraft_model::pages(&doc).remove(0);
-    let joined: Vec<u8> = crate::text::content_streams(&doc, &page.dict).unwrap().into_iter().flat_map(|(_, data)| data.into_iter().chain(*b"\n")).collect();
+    let joined: Vec<u8> =
+        crate::text::content_streams(&doc, &page.dict).unwrap().into_iter().flat_map(|(_, data)| data.into_iter().chain(*b"\n")).collect();
     let ops = pdfcraft_content::Pieces::join(&[joined.as_slice()]).parse().ops;
     let shows = |op: &pdfcraft_content::Op| op.is("Tj") || op.is("TJ");
     let painted: Vec<usize> = ops.iter().enumerate().filter(|(_, op)| shows(op)).map(|(i, _)| i).collect();
@@ -10918,7 +10920,8 @@ fn a_row_pdfium_clips_run_by_run_keeps_its_label_when_rewritten() {
     // The label still shows: ink where "Customer" is drawn (x 62–114, baseline 700).
     let bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let mut renderer = pdfcraft_render::PageRenderer::new(Arc::new(bytes), pdfcraft_render::RenderConfig::default());
-    let page = renderer.render(pdfcraft_render::RenderRequest { page: 0, kind: pdfcraft_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page =
+        renderer.render(pdfcraft_render::RenderRequest { page: 0, kind: pdfcraft_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let (width, height) = (page.width as usize, page.height as usize);
     let inked = (64..112)
         .flat_map(|x| (height - 709..height - 699).map(move |y| (y * width + x) * 4))
@@ -10933,7 +10936,11 @@ fn pdfium_runs_join_back_to_back_and_split_at_columns() {
     // exactly where the last one ended. They are one label; lengthening one of three separate
     // paragraphs ran it into the next. Helvetica: "(" is 4.0 wide at 12 pt, "00274" 33.36.
     // Each run sits in its own `q cm <clip> … Q`, as PDFium writes it.
-    let run = |x: f64, shown: &str| format!("q 1 0 0 1 {x} 700 cm -40 -4 m -40 -4 l 300 -4 l 300 -4 l 300 10 l 300 10 l -40 10 l h W n BT /F1 12 Tf 1 0 0 1 0 0 Tm ({shown}) Tj ET Q ");
+    let run = |x: f64, shown: &str| {
+        format!(
+            "q 1 0 0 1 {x} 700 cm -40 -4 m -40 -4 l 300 -4 l 300 -4 l 300 10 l 300 10 l -40 10 l h W n BT /F1 12 Tf 1 0 0 1 0 0 Tm ({shown}) Tj ET Q "
+        )
+    };
     let doc = text_page(&[run(72.0, "\\("), run(75.996, "00274"), run(109.356, "\\) Company")].concat());
     let blocks = text::text_blocks(&doc, 0).unwrap();
     assert_eq!(blocks.iter().map(|b| b.editor_text.as_str()).collect::<Vec<_>>(), ["(00274) Company"]);
@@ -11018,15 +11025,21 @@ fn added_text_in_an_installed_face_is_drawn_in_it_and_keeps_it() {
     let inter = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
     assert!(pdfcraft_fonts::register_face(inter.to_vec()).is_some());
     let mut doc = fixture();
-    let t = AddedText { rect: [72.0, 600.0, 400.0, 700.0], text: "Hello face".into(), size: 14.0, face: Some("Inter-Regular".into()), ..AddedText::default() };
+    let t = AddedText {
+        rect: [72.0, 600.0, 400.0, 700.0],
+        text: "Hello face".into(),
+        size: 14.0,
+        face: Some("Inter-Regular".into()),
+        ..AddedText::default()
+    };
     assert_eq!(first_undrawable(&t), None);
     add_content(&mut doc, 0, &Content::Text(t.clone())).unwrap();
     let reopened = reopen(&doc);
     assert_eq!(list_added(&reopened)[0].content, Content::Text(AddedText { rect: super::added::text_rect(&t), ..t.clone() }));
     let named = |doc: &Document| {
-        (1..4096u32).filter_map(|n| doc.dict(&Object::Ref(pdfcraft_cos::ObjRef::new(n, 0)))).any(|d| {
-            d.name(b"Type") == Some(b"FontDescriptor".as_slice()) && d.name(b"FontName") == Some(b"Inter-Regular".as_slice())
-        })
+        (1..4096u32)
+            .filter_map(|n| doc.dict(&Object::Ref(pdfcraft_cos::ObjRef::new(n, 0))))
+            .any(|d| d.name(b"Type") == Some(b"FontDescriptor".as_slice()) && d.name(b"FontName") == Some(b"Inter-Regular".as_slice()))
     };
     assert!(named(&reopened), "the glyphs are drawn from the face");
     // Wider than in Helvetica? Its own advances lay it out: a narrow box wraps it.

@@ -493,8 +493,10 @@ pub fn jobs_for(files: &[PathBuf]) -> Vec<QuickTask> {
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
-    let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
-    let dragged: Option<Vec<PathBuf>> = ui.input(|i| (!i.raw.hovered_files.is_empty()).then(|| i.raw.hovered_files.iter().filter_map(|f| f.path.clone()).collect()));
+    let dropped: Vec<PathBuf> =
+        ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+    let dragged: Option<Vec<PathBuf>> =
+        ui.input(|i| (!i.raw.hovered_files.is_empty()).then(|| i.raw.hovered_files.iter().filter_map(|f| f.path.clone()).collect()));
     // Files whose names the system doesn't give while they're dragged are taken to suit a job.
     let files_suit = dragged.map(|paths| paths.is_empty() || !jobs_for(&paths).is_empty());
     let Some(cat) = app.quick_cat.as_mut() else { return };
@@ -623,7 +625,12 @@ fn paint_frame(painter: &egui::Painter, texture: egui::TextureId, feet: egui::Po
     };
     let mut mesh = egui::Mesh::with_texture(texture);
     let colour = Color32::WHITE.gamma_multiply(alpha);
-    for (x, y, u, v) in [(0.0, 0.0, uv.left(), uv.top()), (CELL[0], 0.0, uv.right(), uv.top()), (CELL[0], CELL[1], uv.right(), uv.bottom()), (0.0, CELL[1], uv.left(), uv.bottom())] {
+    for (x, y, u, v) in [
+        (0.0, 0.0, uv.left(), uv.top()),
+        (CELL[0], 0.0, uv.right(), uv.top()),
+        (CELL[0], CELL[1], uv.right(), uv.bottom()),
+        (0.0, CELL[1], uv.left(), uv.bottom()),
+    ] {
         mesh.vertices.push(egui::epaint::Vertex { pos: place(x, y), uv: pos2(u, v), color: colour });
     }
     mesh.indices.extend([0, 1, 2, 0, 2, 3]);
@@ -897,7 +904,9 @@ fn decode(png_bytes: &[u8]) -> Option<egui::ColorImage> {
     let pixels = w.checked_mul(h)?;
     let bytes = buf.get(..info.buffer_size())?;
     match (info.color_type, info.bit_depth) {
-        (png::ColorType::Rgba, png::BitDepth::Eight) if bytes.len() == pixels.checked_mul(4)? => Some(egui::ColorImage::from_rgba_unmultiplied([w, h], bytes)),
+        (png::ColorType::Rgba, png::BitDepth::Eight) if bytes.len() == pixels.checked_mul(4)? => {
+            Some(egui::ColorImage::from_rgba_unmultiplied([w, h], bytes))
+        }
         (png::ColorType::Rgb, png::BitDepth::Eight) if bytes.len() == pixels.checked_mul(3)? => Some(egui::ColorImage::from_rgb([w, h], bytes)),
         _ => None,
     }
@@ -1112,11 +1121,13 @@ mod tests {
         mood.update(0.0, quiet());
         mood.leave(10.0);
         assert!(!mood.gone(10.0));
-        let frames: Vec<usize> = (0..9).map(|i| {
-            let (pose, frame, _) = mood.update(10.0 + f64::from(i) / FPS + 0.01, Signals { hovered: true, menu: true, ..quiet() });
-            assert_eq!(pose, Pose::Back);
-            frame
-        }).collect();
+        let frames: Vec<usize> = (0..9)
+            .map(|i| {
+                let (pose, frame, _) = mood.update(10.0 + f64::from(i) / FPS + 0.01, Signals { hovered: true, menu: true, ..quiet() });
+                assert_eq!(pose, Pose::Back);
+                frame
+            })
+            .collect();
         assert_eq!(frames, [0, 1, 2, 3, 4, 5, 5, 5, 5], "plays once and stays turned away");
         assert!(mood.gone(10.0 + ROUND));
     }

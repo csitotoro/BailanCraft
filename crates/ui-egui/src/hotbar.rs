@@ -889,6 +889,62 @@ pub(crate) fn show(app: &mut PdfCraftApp, area: Rect, page_left: Option<f32>, ui
     }
 }
 
+/// BailanCraft: Fill & Sign's font list for typed text, in the Font size popup: Helvetica (with
+/// Thai in the Thai face) or a face installed on this computer. `current` is shown as chosen.
+/// The choice, if one was made (`Some(None)`: Helvetica). Comment Properties lists it too.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn fill_text_font_list(ui: &mut egui::Ui, current: Option<&str>) -> Option<Option<String>> {
+    let mut chosen: Option<Option<String>> = None;
+    if ui.selectable_label(current.is_none(), "Helvetica").clicked() {
+        chosen = Some(None);
+    }
+    match crate::files::installed_font_files(ui.ctx(), false) {
+        None => {
+            ui.label(tl!("Finding document fonts…"));
+        }
+        // The scan has run, so the installed faces are at hand.
+        Some(_) => {
+            let search_id = ui.scope_id().with("fill-font-search");
+            let mut query = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
+            if ui.add(egui::TextEdit::singleline(&mut query).hint_text(tl!("Search…")).desired_width(f32::INFINITY)).changed() {
+                ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
+            }
+            let query = query.trim().to_lowercase();
+            let mut faces: Vec<&pdfcraft_fonts::system_faces::SystemFace> = pdfcraft_fonts::system_faces::installed()
+                .iter()
+                .filter(|f| f.embeddable && (query.is_empty() || f.full_name.to_lowercase().contains(&query)))
+                .collect();
+            faces.sort_by_key(|f| f.full_name.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase());
+            faces.dedup_by(|a, b| a.postscript == b.postscript);
+            egui::ScrollArea::vertical().max_height(300.0).min_scrolled_height(240.0).show(ui, |ui| {
+                for face in faces {
+                    if ui.selectable_label(current == Some(face.postscript.as_str()), &face.full_name).clicked() {
+                        chosen = Some(Some(face.postscript.clone()));
+                    }
+                }
+            });
+        }
+    }
+    if chosen.is_some() {
+        ui.close();
+    }
+    chosen
+}
+
+/// BailanCraft: Fill & Sign text in `face` from now on: new text, the text being typed and the
+/// selected text.
+fn choose_fill_text_face(app: &mut PdfCraftApp, face: Option<String>) {
+    app.fill_text_face = face.clone();
+    if let Some((index, _)) = app.active_ids()
+        && let Some(open) = app.views.get_mut(index).and_then(|v| v.fill_text.as_mut())
+    {
+        open.face = face.clone();
+    }
+    if let Some((page, index)) = selected_fill_text(app) {
+        app.apply_edit(Edit::FontFaceAnnotation { page, index, face });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,61 +1025,5 @@ mod tests {
         assert!(matches_search(ink, "comment.ink"), "command ID must still match");
         assert!(!matches_search(ink, "introuvable"));
         crate::i18n::set_current(crate::i18n::Lang::EN);
-    }
-}
-
-/// BailanCraft: Fill & Sign's font list for typed text, in the Font size popup: Helvetica (with
-/// Thai in the Thai face) or a face installed on this computer. `current` is shown as chosen.
-/// The choice, if one was made (`Some(None)`: Helvetica). Comment Properties lists it too.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn fill_text_font_list(ui: &mut egui::Ui, current: Option<&str>) -> Option<Option<String>> {
-    let mut chosen: Option<Option<String>> = None;
-    if ui.selectable_label(current.is_none(), "Helvetica").clicked() {
-        chosen = Some(None);
-    }
-    match crate::files::installed_font_files(ui.ctx(), false) {
-        None => {
-            ui.label(tl!("Finding document fonts…"));
-        }
-        // The scan has run, so the installed faces are at hand.
-        Some(_) => {
-            let search_id = ui.id().with("fill-font-search");
-            let mut query = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
-            if ui.add(egui::TextEdit::singleline(&mut query).hint_text(tl!("Search…")).desired_width(f32::INFINITY)).changed() {
-                ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
-            }
-            let query = query.trim().to_lowercase();
-            let mut faces: Vec<&pdfcraft_fonts::system_faces::SystemFace> = pdfcraft_fonts::system_faces::installed()
-                .iter()
-                .filter(|f| f.embeddable && (query.is_empty() || f.full_name.to_lowercase().contains(&query)))
-                .collect();
-            faces.sort_by_key(|f| f.full_name.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase());
-            faces.dedup_by(|a, b| a.postscript == b.postscript);
-            egui::ScrollArea::vertical().max_height(300.0).min_scrolled_height(240.0).show(ui, |ui| {
-                for face in faces {
-                    if ui.selectable_label(current == Some(face.postscript.as_str()), &face.full_name).clicked() {
-                        chosen = Some(Some(face.postscript.clone()));
-                    }
-                }
-            });
-        }
-    }
-    if chosen.is_some() {
-        ui.close();
-    }
-    chosen
-}
-
-/// BailanCraft: Fill & Sign text in `face` from now on: new text, the text being typed and the
-/// selected text.
-fn choose_fill_text_face(app: &mut PdfCraftApp, face: Option<String>) {
-    app.fill_text_face = face.clone();
-    if let Some((index, _)) = app.active_ids()
-        && let Some(open) = app.views.get_mut(index).and_then(|v| v.fill_text.as_mut())
-    {
-        open.face = face.clone();
-    }
-    if let Some((page, index)) = selected_fill_text(app) {
-        app.apply_edit(Edit::FontFaceAnnotation { page, index, face });
     }
 }

@@ -174,7 +174,7 @@ mod tests {
         let cut = pieces("กล่องข้อความ");
         assert_eq!(cut.concat(), "กล่องข้อความ");
         assert!(cut.contains(&"กล่อง"), "{cut:?}");
-        assert!(!cut.iter().any(|p| *p == "กล่"), "{cut:?}");
+        assert!(!cut.contains(&"กล่"), "{cut:?}");
         // Marks never start a piece: every piece begins with a base letter.
         let sentence = "ประโยคยาวที่ไม่มีเว้นวรรคเพื่อทดสอบการตัดคำภาษาไทยเมื่อข้อความยาวเกินความกว้างของกล่องข้อความ";
         let words = pieces(sentence);

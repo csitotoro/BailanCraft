@@ -33,7 +33,8 @@ const MAX_COLLECTION: u32 = 64;
 pub fn directories() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if cfg!(windows) {
-        let windir = std::env::var_os("WINDIR").or_else(|| std::env::var_os("SystemRoot")).map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let windir =
+            std::env::var_os("WINDIR").or_else(|| std::env::var_os("SystemRoot")).map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
         dirs.push(windir.join("Fonts"));
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             dirs.push(PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
@@ -290,7 +291,7 @@ impl Names {
             let Some(data) = table.get(offset..offset.saturating_add(length)) else { continue };
             let (rank, text) = match (platform, encoding) {
                 (3, 0 | 1 | 10) | (0, _) => {
-                    let units: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+                    let units: Vec<u16> = data.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect();
                     (if language == 0x0409 || platform == 0 { 3 } else { 2 }, String::from_utf16_lossy(&units))
                 }
                 (1, 0) => (1, data.iter().map(|b| char::from(*b)).collect()),

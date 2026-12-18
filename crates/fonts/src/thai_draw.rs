@@ -156,10 +156,10 @@ fn runs(line: &str) -> Vec<(bool, &str)> {
         }
         current = Some(thai);
     }
-    if let (Some(t), Some(run)) = (current, line.get(start..)) {
-        if !run.is_empty() {
-            out.push((t, run));
-        }
+    if let (Some(t), Some(run)) = (current, line.get(start..))
+        && !run.is_empty()
+    {
+        out.push((t, run));
     }
     out
 }
@@ -325,7 +325,14 @@ pub fn show_line_as(glyphs: &mut Glyphs, line: &str, size: f64, latin_font: &str
 
 /// BailanCraft: [`show_line`] with the installed `face` drawing everything it has (Latin too);
 /// record it with [`record_face`] so [`materialize`] draws the same glyphs.
-pub fn show_line_in(glyphs: &mut Glyphs, face: Option<ShapedScript>, line: &str, size: f64, latin_font: &str, encode: impl Fn(&str) -> Vec<u8>) -> Vec<u8> {
+pub fn show_line_in(
+    glyphs: &mut Glyphs,
+    face: Option<ShapedScript>,
+    line: &str,
+    size: f64,
+    latin_font: &str,
+    encode: impl Fn(&str) -> Vec<u8>,
+) -> Vec<u8> {
     show_line_with(glyphs, face, line, size, latin_font, encode, FONT_PREFIX)
 }
 
@@ -422,8 +429,8 @@ pub fn write_fonts(doc: &mut Document, glyphs: &Glyphs, prefix: &str) -> Result<
     let mut outlines: HashMap<(ShapedScript, u32), GlyphOutline> = HashMap::new();
     for c in &glyphs.clusters {
         for (id, _) in &c.glyphs {
-            if !outlines.contains_key(&(c.script, *id)) {
-                outlines.insert((c.script, *id), shaped_glyph(c.script, *id)?);
+            if let std::collections::hash_map::Entry::Vacant(e) = outlines.entry((c.script, *id)) {
+                e.insert(shaped_glyph(c.script, *id)?);
             }
         }
     }

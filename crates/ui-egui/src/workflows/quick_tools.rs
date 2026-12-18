@@ -221,6 +221,8 @@ impl PdfCraftApp {
     }
 
     /// `--quick-task`: open `files` for `task` and go to its tool once the PDF has opened.
+    /// Desktop only: it opens files from disk (a command-line switch of the desktop app).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn begin_quick_task(&mut self, task: QuickTask, files: &[String]) {
         match task {
             QuickTask::Combine => {
@@ -332,34 +334,34 @@ impl PdfCraftApp {
 /// The Quick Tools window, which fills the app's window.
 pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
-    let dropped: Vec<std::path::PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+    let dropped: Vec<std::path::PathBuf> =
+        ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
     let dragging = ui.input(|i| !i.raw.hovered_files.is_empty());
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let mut chosen: Option<QuickTask> = None;
     let mut dropped_on: Option<QuickTask> = None;
     let mut open_app = false;
     let mut show_cat = false;
-    egui::Panel::bottom("quick-tools-footer").frame(egui::Frame::new().fill(t.panel).inner_margin(egui::Margin::symmetric(16, 10))).show(
-        ui,
-        |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(tl!("Click a tool, then choose a file. Or drop files on a tool.")).color(t.text_muted).font(theme::regular(12.0)));
-                ui.add_space(8.0);
-                let (badge, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                super::quick_sheet::paint_badge(ui.painter(), badge.center());
-                ui.label(egui::RichText::new(tl!("Finishes in this window")).color(t.text_muted).font(theme::regular(12.0)));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::widgets::pill_button(ui, tl!("Open BailanCraft"), false).clicked() {
-                        open_app = true;
-                    }
-                    // BailanCraft: the cat that opens these jobs from the corner of the screen.
-                    if super::quick_cat::show_cat_button(ui, tl!("Show the cat")).clicked() {
-                        show_cat = true;
-                    }
-                });
+    egui::Panel::bottom("quick-tools-footer").frame(egui::Frame::new().fill(t.panel).inner_margin(egui::Margin::symmetric(16, 10))).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(tl!("Click a tool, then choose a file. Or drop files on a tool.")).color(t.text_muted).font(theme::regular(12.0)),
+            );
+            ui.add_space(8.0);
+            let (badge, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+            super::quick_sheet::paint_badge(ui.painter(), badge.center());
+            ui.label(egui::RichText::new(tl!("Finishes in this window")).color(t.text_muted).font(theme::regular(12.0)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::widgets::pill_button(ui, tl!("Open BailanCraft"), false).clicked() {
+                    open_app = true;
+                }
+                // BailanCraft: the cat that opens these jobs from the corner of the screen.
+                if super::quick_cat::show_cat_button(ui, tl!("Show the cat")).clicked() {
+                    show_cat = true;
+                }
             });
-        },
-    );
+        });
+    });
     egui::CentralPanel::default().frame(egui::Frame::new().fill(t.pasteboard).inner_margin(egui::Margin::symmetric(16, 8))).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if app.quick_sheet.is_some() {
@@ -473,7 +475,10 @@ mod tests {
         );
         // One PDF for a job on one document.
         assert_eq!(QuickTask::TextWatermark.arguments(&files(&["a.pdf", "b.pdf"])), ["--new-window", "--quick-task", "text-watermark", "a.pdf"]);
-        assert_eq!(QuickTask::ImagesToPdf.arguments(&files(&["scan.JPG", "a.pdf", "b.png"])), ["--new-window", "--quick-task", "images-to-pdf", "scan.JPG", "b.png"]);
+        assert_eq!(
+            QuickTask::ImagesToPdf.arguments(&files(&["scan.JPG", "a.pdf", "b.png"])),
+            ["--new-window", "--quick-task", "images-to-pdf", "scan.JPG", "b.png"]
+        );
         // Nothing it takes: nothing to start.
         assert_eq!(QuickTask::Ocr.arguments(&files(&["photo.png"])).len(), 3);
     }

@@ -125,7 +125,8 @@ impl ManualUpdate {
                 let http = Http::new(&format!("{}/Update", crate::UPDATE_APP.name))?;
                 craft_update::check_for_update(&crate::UPDATE_APP, &http, &running_version())
             };
-            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask)).unwrap_or_else(|_| Err("the update check failed unexpectedly".into()));
+            let answer =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask)).unwrap_or_else(|_| Err("the update check failed unexpectedly".into()));
             let _ = tx.send(answer);
             ctx.request_repaint();
         });
@@ -233,7 +234,8 @@ impl ManualUpdate {
                 let ctx = ctx.clone();
                 let spawned = std::thread::Builder::new().name("update-download".into()).spawn(move || {
                     let fetch = || download(&asset);
-                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(fetch)).unwrap_or_else(|_| Err("the download failed unexpectedly".into()));
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(fetch))
+                        .unwrap_or_else(|_| Err("the download failed unexpectedly".into()));
                     let _ = tx.send(answer);
                     ctx.request_repaint();
                 });
@@ -350,4 +352,3 @@ mod tests {
         assert_eq!(m.status, Some(Status::Failed("offline".into())));
     }
 }
-

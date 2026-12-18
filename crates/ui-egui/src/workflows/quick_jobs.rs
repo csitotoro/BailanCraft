@@ -124,14 +124,20 @@ pub fn parse_pages(text: &str, count: usize) -> Result<Vec<usize>, PagesError> {
     let mut reverse = false;
     for part in parts {
         match part {
-            "reverse" | "กลับด้าน" | "กลับหน้า" | "ย้อนกลับ" | "กลับลำดับ" => reverse = true,
+            "reverse" | "กลับด้าน" | "กลับหน้า" | "ย้อนกลับ" | "กลับลำดับ" => {
+                reverse = true
+            }
             "all" | "ทั้งหมด" | "ทุกหน้า" => pages.extend(0..count),
             "odd" | "คี่" | "หน้าคี่" => pages.extend((0..count).step_by(2)),
             "even" | "คู่" | "หน้าคู่" => pages.extend((1..count).step_by(2)),
             _ => match part.split_once('-') {
                 Some((from, to)) => {
                     let from = if from.trim().is_empty() { 0 } else { endpoint(from, part)? };
-                    let to = if to.trim().is_empty() { count.checked_sub(1).ok_or_else(|| PagesError::OutOfRange(part.into()))? } else { endpoint(to, part)? };
+                    let to = if to.trim().is_empty() {
+                        count.checked_sub(1).ok_or_else(|| PagesError::OutOfRange(part.into()))?
+                    } else {
+                        endpoint(to, part)?
+                    };
                     if to.abs_diff(from) >= MAX_LISTED {
                         return Err(PagesError::TooMany);
                     }
@@ -416,7 +422,8 @@ pub fn run(job: &Job, progress: &dyn Fn(usize, usize), cancel: &AtomicBool) -> R
         }
         QuickTask::PdfToImages => {
             let (session, id) = open(first)?;
-            let source = session.get(id).map(pdfcraft_engine::Document::export_source).ok_or_else(|| Failure::Error("the PDF could not be read".into()))?;
+            let source =
+                session.get(id).map(pdfcraft_engine::Document::export_source).ok_or_else(|| Failure::Error("the PDF could not be read".into()))?;
             let pages: Vec<usize> = (0..source.pages).collect();
             drop(session);
             let format = match job.prefs.picture {
@@ -531,7 +538,11 @@ fn page_job(job: &Job, first: &Path, progress: &dyn Fn(usize, usize), stopped: &
         let stem = file_stem(first);
         for (i, page) in take.iter().enumerate() {
             progress(i, total);
-            let written = if stopped() { Err(Failure::Cancelled) } else { extract(&[*page]).map_err(Failure::from).and_then(|b| write_new(&folder, &format!("{stem}_page_{}.pdf", page + 1), &b)) };
+            let written = if stopped() {
+                Err(Failure::Cancelled)
+            } else {
+                extract(&[*page]).map_err(Failure::from).and_then(|b| write_new(&folder, &format!("{stem}_page_{}.pdf", page + 1), &b))
+            };
             if let Err(e) = written {
                 remove_new_folder(&folder);
                 return Err(e);
@@ -683,7 +694,15 @@ trailer << /Root 1 0 R >>
     }
 
     fn job(task: QuickTask, files: Vec<PathBuf>, folder: &Path, name: &str) -> Job {
-        Job { task, files, folder: folder.to_path_buf(), name: name.into(), pages: Vec::new(), rest_name: String::new(), prefs: QuickPrefs::default() }
+        Job {
+            task,
+            files,
+            folder: folder.to_path_buf(),
+            name: name.into(),
+            pages: Vec::new(),
+            rest_name: String::new(),
+            prefs: QuickPrefs::default(),
+        }
     }
 
     fn quiet(job: &Job) -> Result<Outcome, Failure> {
@@ -790,7 +809,14 @@ trailer << /Root 1 0 R >>
         }
         let names: Vec<String> = candidates("a.b.pdf").take(3).collect();
         assert_eq!(names, ["a.b.pdf", "a.b (2).pdf", "a.b (3).pdf"]);
-        let prefs = QuickPrefs { split_every: 0, dpi: 5, ocr_language: "xx".into(), skip_settings: vec!["combine".into(), "ocr".into(), "nothing".into()], ..Default::default() }.sanitized();
+        let prefs = QuickPrefs {
+            split_every: 0,
+            dpi: 5,
+            ocr_language: "xx".into(),
+            skip_settings: vec!["combine".into(), "ocr".into(), "nothing".into()],
+            ..Default::default()
+        }
+        .sanitized();
         assert_eq!((prefs.split_every, prefs.dpi, prefs.ocr_language.as_str()), (1, 150, "th"));
         // Combine always shows its order; only jobs that may skip keep the choice.
         assert_eq!(prefs.skip_settings, ["ocr"]);

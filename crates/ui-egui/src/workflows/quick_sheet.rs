@@ -82,7 +82,11 @@ impl Sheet {
         if !self.folder_chosen
             && let Some(first) = self.files.first()
         {
-            self.folder = first.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            self.folder = first
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         }
         if !self.name_typed {
             self.name = default_name(self.task, &self.files);
@@ -319,7 +323,11 @@ impl PdfCraftApp {
         let folder_result = makes_folder(sheet.task, &prefs);
         let typed = sheet.name.trim();
         // A name that is only ".pdf" has nothing before it: refused like an empty one.
-        let bare = if folder_result || !typed.to_ascii_lowercase().ends_with(".pdf") { typed } else { typed.get(..typed.len().saturating_sub(4)).unwrap_or_default() };
+        let bare = if folder_result || !typed.to_ascii_lowercase().ends_with(".pdf") {
+            typed
+        } else {
+            typed.get(..typed.len().saturating_sub(4)).unwrap_or_default()
+        };
         let mut name = if bare.trim().is_empty() { String::new() } else { typed.to_string() };
         if !folder_result && !name.is_empty() && !name.to_ascii_lowercase().ends_with(".pdf") {
             name.push_str(".pdf");
@@ -345,7 +353,15 @@ impl PdfCraftApp {
         }
         let (task, remember) = (sheet.task, sheet.remember);
         sheet.name = name.clone();
-        let job = Job { task, files: sheet.files.clone(), folder: sheet.folder.clone(), name, pages: pages.unwrap_or_default(), rest_name: rest_name(sheet), prefs };
+        let job = Job {
+            task,
+            files: sheet.files.clone(),
+            folder: sheet.folder.clone(),
+            name,
+            pages: pages.unwrap_or_default(),
+            rest_name: rest_name(sheet),
+            prefs,
+        };
         sheet.stage = Stage::Running(Running::start(job));
         self.quick_prefs.set_skip(task, remember);
     }
@@ -430,9 +446,12 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let Some(sheet) = app.quick_sheet.as_mut() else { return };
     let prefs = &mut app.quick_prefs;
     let task = sheet.task;
-    egui::Frame::new().fill(t.card).stroke(Stroke::new(1.0, t.border)).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::same(18)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(t.card)
+        .stroke(Stroke::new(1.0, t.border))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(18))
+        .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
@@ -470,7 +489,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 }
                 Stage::Done(outcome) => act = result(ui, &t, sheet.skipped, outcome),
                 Stage::Failed(e) => {
-                    ui.label(egui::RichText::new(crate::i18n::fmt(tl!("Couldn't finish the job: {e}"), &[("e", e)])).color(ui.visuals().error_fg_color));
+                    ui.label(
+                        egui::RichText::new(crate::i18n::fmt(tl!("Couldn't finish the job: {e}"), &[("e", e)])).color(ui.visuals().error_fg_color),
+                    );
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         if crate::widgets::pill_button(ui, tl!("Back"), false).clicked() {
@@ -484,8 +505,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     });
                 }
             }
-        },
-    );
+        });
     let Some(act) = act else { return };
     match act {
         Act::Back => {
@@ -552,16 +572,25 @@ fn settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_
                 for (i, file) in sheet.files.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(format!("{}.", i + 1)).color(t.text_muted));
-                        crate::widgets::label_ltr_truncated(ui, file_name(file), theme::regular(13.0), t.text).on_hover_text(file.display().to_string());
+                        crate::widgets::label_ltr_truncated(ui, file_name(file), theme::regular(13.0), t.text)
+                            .on_hover_text(file.display().to_string());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let remove = crate::i18n::fmt(tl!("Remove {name}"), &[("name", &file_name(file))]);
                             if crate::widgets::icons::button(ui, "trash-2", 26.0, false, &remove).clicked() {
                                 removed = Some(i);
                             }
-                            if ui.add_enabled_ui(i + 1 < count, |ui| crate::widgets::icons::button(ui, "chevron-down", 26.0, false, tl!("Move down"))).inner.clicked() {
+                            if ui
+                                .add_enabled_ui(i + 1 < count, |ui| crate::widgets::icons::button(ui, "chevron-down", 26.0, false, tl!("Move down")))
+                                .inner
+                                .clicked()
+                            {
                                 moved = Some((i, i + 1));
                             }
-                            if ui.add_enabled_ui(i > 0, |ui| crate::widgets::icons::button(ui, "chevron-up", 26.0, false, tl!("Move up"))).inner.clicked() {
+                            if ui
+                                .add_enabled_ui(i > 0, |ui| crate::widgets::icons::button(ui, "chevron-up", 26.0, false, tl!("Move up")))
+                                .inner
+                                .clicked()
+                            {
                                 moved = Some((i, i - 1));
                             }
                         });
@@ -637,7 +666,8 @@ fn settings(ui: &mut egui::Ui, t: &Tokens, sheet: &mut Sheet, prefs: &mut quick_
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(tl!("Save in")).color(t.text_muted));
-        crate::widgets::label_ltr_truncated(ui, sheet.folder.display().to_string(), theme::regular(12.5), t.text).on_hover_text(sheet.folder.display().to_string());
+        crate::widgets::label_ltr_truncated(ui, sheet.folder.display().to_string(), theme::regular(12.5), t.text)
+            .on_hover_text(sheet.folder.display().to_string());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if crate::widgets::ghost_button(ui, "folder-open", tl!("Change folder")).clicked() {
                 act = Some(Act::ChooseFolder);
@@ -789,20 +819,17 @@ fn result(ui: &mut egui::Ui, t: &Tokens, skipped: bool, outcome: &Outcome) -> Op
         }
         Outcome::AlreadySmall { size } => (
             tl!("Nothing to reduce").to_string(),
-            crate::i18n::fmt(tl!("This file is already as small as it can be made ({size}). No copy was saved."), &[(
-                "size",
-                &crate::panels::human_size(*size as usize),
-            )]),
+            crate::i18n::fmt(
+                tl!("This file is already as small as it can be made ({size}). No copy was saved."),
+                &[("size", &crate::panels::human_size(*size as usize))],
+            ),
             None,
             None,
         ),
         Outcome::NoText => (tl!("No text found").to_string(), tl!("No words were recognized, so no copy was saved.").to_string(), None, None),
-        Outcome::AlreadyText => (
-            tl!("Already has text").to_string(),
-            tl!("Every page of this PDF already has text, so no copy was saved.").to_string(),
-            None,
-            None,
-        ),
+        Outcome::AlreadyText => {
+            (tl!("Already has text").to_string(), tl!("Every page of this PDF already has text, so no copy was saved.").to_string(), None, None)
+        }
     };
     ui.vertical_centered(|ui| {
         let saved = place.is_some();

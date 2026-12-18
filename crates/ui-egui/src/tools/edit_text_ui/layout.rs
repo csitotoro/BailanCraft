@@ -59,7 +59,7 @@ pub(crate) fn installed_face_family(ctx: &egui::Context, postscript: &str) -> Op
     }
     // New fonts take effect on the next pass: ask once, and again only if they were since replaced
     // (a theme or language change installs the interface fonts afresh).
-    let asked = egui::Id::new((PREFIX, key.as_str()));
+    let asked = egui::Id::unique((PREFIX, key.as_str()));
     let pass = ctx.cumulative_pass_nr();
     if ctx.data(|d| d.get_temp::<u64>(asked)).is_some_and(|at| pass.saturating_sub(at) < 30) {
         return None;

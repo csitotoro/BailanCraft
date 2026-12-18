@@ -178,7 +178,9 @@ impl<'a> Inspector<'a> {
                 quads,
                 locked: d.get(b"F").ok().and_then(|f| self.resolve(f).as_i64().ok()).unwrap_or(0) & 128 != 0,
                 // BailanCraft: Acrobat's `FreeTextTypewriter` is read as the standard spelling.
-                intent: self.name(d, b"IT").map(|it| if it.eq_ignore_ascii_case("FreeTextTypeWriter") { "FreeTextTypeWriter".to_owned() } else { it }),
+                intent: self
+                    .name(d, b"IT")
+                    .map(|it| if it.eq_ignore_ascii_case("FreeTextTypeWriter") { "FreeTextTypeWriter".to_owned() } else { it }),
                 fill_sign,
                 no_rotate: d.get(b"F").is_ok_and(|f| draw_flags(self.resolve(f)) & 16 != 0),
                 points,

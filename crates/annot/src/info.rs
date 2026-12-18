@@ -50,7 +50,9 @@ pub(crate) fn text_value(doc: &Document, d: &Dict, key: &[u8]) -> Option<String>
     let s = s.trim_matches('\0');
     // Typewriter outer whitespace belongs to the text (keep in step with render's inspector).
     let name_is = |key: &[u8], expected: &[u8]| d.get(key).is_some_and(|o| doc.resolve(o).as_name() == Some(expected));
-    let keep_breaks = key == b"Contents" && name_is(b"Subtype", b"FreeText") && crate::lookup::typewriter(d.get(b"IT").map(|o| doc.resolve(o)).as_deref().and_then(Object::as_name));
+    let keep_breaks = key == b"Contents"
+        && name_is(b"Subtype", b"FreeText")
+        && crate::lookup::typewriter(d.get(b"IT").map(|o| doc.resolve(o)).as_deref().and_then(Object::as_name));
     let s = if keep_breaks { s } else { s.trim() };
     (!s.trim().is_empty()).then(|| s.to_owned())
 }
@@ -146,7 +148,11 @@ pub fn summaries(doc: &Document) -> Vec<Summary> {
                 quads,
                 locked: annotation_flags(doc, d) & FLAG_LOCKED != 0,
                 // BailanCraft: Acrobat's `FreeTextTypewriter` is read as the standard spelling.
-                intent: d.get(b"IT").and_then(|o| doc.resolve(o).as_name().map(|n| if crate::lookup::typewriter(Some(n)) { "FreeTextTypeWriter".to_owned() } else { String::from_utf8_lossy(n).into_owned() })),
+                intent: d.get(b"IT").and_then(|o| {
+                    doc.resolve(o).as_name().map(|n| {
+                        if crate::lookup::typewriter(Some(n)) { "FreeTextTypeWriter".to_owned() } else { String::from_utf8_lossy(n).into_owned() }
+                    })
+                }),
                 fill_sign: is_fill_sign(doc, d),
                 no_rotate: drawn_upright(doc, d),
                 points,

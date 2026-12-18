@@ -21,7 +21,12 @@ pub(super) struct Arguments {
 
 impl Arguments {
     pub fn may_hand_off(&self) -> bool {
-        !self.new_window && !self.files.is_empty() && self.options.is_empty() && self.control_file.is_none() && !self.create_images && !self.two_paged
+        !self.new_window
+            && !self.files.is_empty()
+            && self.options.is_empty()
+            && self.control_file.is_none()
+            && !self.create_images
+            && !self.two_paged
             && !self.quick_tools
             && self.quick_task.is_none()
             && !self.quick_cat

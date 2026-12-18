@@ -405,8 +405,14 @@ fn added_text_format(
     // BailanCraft: an installed face shows by its name.
     let shown = style.face.as_deref().map(installed_face_label).unwrap_or_else(|| style.family.label().to_string());
     let installed = cfg!(not(target_arch = "wasm32"));
-    let out =
-        crate::format_text_ui::panel(ui, t, style, None, crate::format_text_ui::Fonts { sources: None, shown, mixed_size: false, installed }, paragraphs);
+    let out = crate::format_text_ui::panel(
+        ui,
+        t,
+        style,
+        None,
+        crate::format_text_ui::Fonts { sources: None, shown, mixed_size: false, installed },
+        paragraphs,
+    );
     match &out.font {
         Some(crate::format_text_ui::FontChoice::Family(family)) => {
             style.family = *family;

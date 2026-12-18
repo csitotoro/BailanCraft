@@ -711,7 +711,10 @@ pub(crate) fn type_box(ctx: &egui::Context, view: &mut DocView, info: &DocInfo, 
         let tb = view.fill_text.take()?;
         if !tb.text.trim().is_empty() {
             let look = TypedLook { color: tb.color, border: tb.border };
-            return Some(in_face(typed_with(tb.page, tb.at, &tb.text, tb.size, crate::comments::page_rotation(info, tb.page), author, look), tb.face.as_deref()));
+            return Some(in_face(
+                typed_with(tb.page, tb.at, &tb.text, tb.size, crate::comments::page_rotation(info, tb.page), author, look),
+                tb.face.as_deref(),
+            ));
         }
     }
     None

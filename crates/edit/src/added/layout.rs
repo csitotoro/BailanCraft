@@ -180,7 +180,8 @@ pub(super) fn is_hebrew(c: char) -> bool {
 pub fn first_undrawable(t: &AddedText) -> Option<char> {
     // BailanCraft: what the item's installed face has, it draws; the rest as without it.
     if let Some(face) = item_face(t) {
-        let rest = AddedText { text: t.text.chars().filter(|c| *c == '\n' || !pdfcraft_fonts::shaped_has(face, *c)).collect(), face: None, ..t.clone() };
+        let rest =
+            AddedText { text: t.text.chars().filter(|c| *c == '\n' || !pdfcraft_fonts::shaped_has(face, *c)).collect(), face: None, ..t.clone() };
         return first_undrawable(&rest);
     }
     if t.text.chars().any(is_thai) {

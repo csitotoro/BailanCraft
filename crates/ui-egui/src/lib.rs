@@ -195,8 +195,8 @@ use workflows::ocr_verify;
 use workflows::optimize_ui;
 use workflows::print_ui;
 // BailanCraft: the Quick Tools window (`--quick-tools`) and the jobs it starts (`--quick-task`).
-pub use workflows::quick_sheet::QUICK_PREFS_KEY;
 pub use workflows::quick_cat::{JOBS as QUICK_CAT_JOBS, Pose as QuickCatPose, QUICK_CAT_PLACED_KEY, WINDOW as QUICK_CAT_WINDOW};
+pub use workflows::quick_sheet::QUICK_PREFS_KEY;
 pub use workflows::quick_tools::{QuickTask, WINDOW_ICON_PNG as QUICK_TOOLS_ICON_PNG};
 use workflows::scan_clean_ui;
 use workflows::web_print;

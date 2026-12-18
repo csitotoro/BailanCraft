@@ -8154,7 +8154,7 @@ fn content_refresh_lists_match_the_storages_an_edit_touches() {
                 align: TextAlign::Left,
                 aligns: Vec::new(),
                 char_spacing: 0.0,
-        face: None,
+                face: None,
             },
         },
         Edit::MoveObjects { page: 0, objects: vec![target(crate::ObjectKind::Added)], offset: [1.0, 0.0] },

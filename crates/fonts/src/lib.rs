@@ -38,9 +38,7 @@ pub use script::{
 };
 pub use shaping::{
     ShapedCluster, ShapedScript, arabic_glyph, arabic_has, hebrew_has, installed_face, installed_face_program, register_face, shape_arabic,
-    shape_face, shape_hebrew,
-    shape_thai,
-    shaped_glyph, shaped_has, thai_has,
+    shape_face, shape_hebrew, shape_thai, shaped_glyph, shaped_has, thai_has,
 };
 pub use std14::Std14;
 
