@@ -278,6 +278,11 @@ impl PdfCraftApp {
 
     /// A job's files are chosen (picked or dropped): finish it here or open BailanCraft for it.
     pub(crate) fn quick_files_chosen(&mut self, task: QuickTask, paths: &[PathBuf]) {
+        // BailanCraft: the cat starts its jobs in a window of their own.
+        if self.quick_cat.is_some() {
+            self.cat_files_chosen(task, paths);
+            return;
+        }
         if !task.finishes_here() {
             self.launch_quick_task(task, paths);
             return;

@@ -54,6 +54,51 @@ pub enum Claim {
     Alone,
 }
 
+/// BailanCraft: whether this launch may show the Quick Tools cat.
+#[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
+pub enum CatLock {
+    /// Another cat is showing in this session: exit without a window.
+    Taken,
+    /// This is the cat: keep the file open (locked) until exit.
+    Held(std::fs::File),
+    /// No lock could be had (no folder for it): show the cat anyway.
+    Unknown,
+}
+
+/// BailanCraft: one Quick Tools cat per sign-in session. The lock is a file beside the instance
+/// socket (`instance-s1.cat.lock`), held while the cat runs and released by the system when it
+/// ends, however it ends.
+pub fn cat_lock() -> CatLock {
+    #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
+    {
+        match socket_path() {
+            Some(socket) => cat_lock_at(&socket.with_extension("cat.lock")),
+            None => CatLock::Unknown,
+        }
+    }
+    #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
+    {
+        CatLock::Unknown
+    }
+}
+
+/// [`cat_lock`] with the lock file at `path`.
+#[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
+fn cat_lock_at(path: &std::path::Path) -> CatLock {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path) else { return CatLock::Unknown };
+    match file.try_lock() {
+        Ok(()) => CatLock::Held(file),
+        Err(std::fs::TryLockError::WouldBlock) => CatLock::Taken,
+        Err(e) => {
+            log::info!("quick cat: no lock ({e})");
+            CatLock::Unknown
+        }
+    }
+}
+
 /// Files that later launches handed over, and how to wake the UI for them.
 #[derive(Default)]
 struct Inbox {
@@ -351,6 +396,19 @@ fn receive(stream: &UnixStream, server: &Server) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BailanCraft: a second cat sees the first one's lock and stays away; once the first ends,
+    /// the next one may show.
+    #[test]
+    fn one_quick_cat_at_a_time() {
+        let path = std::env::temp_dir().join(format!("bailancraft-cat-{}", std::process::id())).join("instance.cat.lock");
+        let first = cat_lock_at(&path);
+        assert!(matches!(first, CatLock::Held(_)), "the first cat holds the lock");
+        assert!(matches!(cat_lock_at(&path), CatLock::Taken), "a second cat stays away");
+        drop(first);
+        assert!(matches!(cat_lock_at(&path), CatLock::Held(_)), "the next cat may show");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 
     #[test]
     fn a_request_names_the_paths_and_round_trips() {

@@ -90,6 +90,12 @@
         <Shortcut Id="QuickToolsStartMenuShortcut" Name="BailanCraft Quick Tools" Description="Combine, split, watermark, OCR and other everyday PDF jobs" Target="[#BailancraftExe]" Arguments="--quick-tools" WorkingDirectory="INSTALLFOLDER" Icon="BailancraftQuickToolsIcon.ico" IconIndex="0" />
         <RegistryValue Root="HKLM" Key="Software\BailanCraft\Shortcuts" Name="QuickToolsStartMenu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
+      <!-- The Quick Tools cat (the quick-cat switch): a cat in the screen's corner whose + opens a menu of the
+           everyday jobs. Its own menu can start it with Windows (HKCU Run, per user). -->
+      <Component Id="BailancraftQuickCatStartMenuShortcut" Directory="ProgramMenuFolder" Guid="51EF5048-0993-43BD-BC45-3FCA0B4F0466">
+        <Shortcut Id="QuickCatStartMenuShortcut" Name="BailanCraft Quick Tools Cat" Description="A cat in the corner of the screen that opens the Quick Tools jobs" Target="[#BailancraftExe]" Arguments="--quick-cat" WorkingDirectory="INSTALLFOLDER" Icon="BailancraftQuickToolsIcon.ico" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="Software\BailanCraft\Shortcuts" Name="QuickCatStartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
       <Component Id="BailancraftQuickToolsDesktopShortcut" Directory="DesktopFolder" Guid="5E2A9C71-3B84-4F0D-8C16-A7D49E2F6B35" Condition="INSTALLDESKTOPSHORTCUT = 1">
         <Shortcut Id="QuickToolsDesktopShortcut" Name="BailanCraft Quick Tools" Description="Combine, split, watermark, OCR and other everyday PDF jobs" Target="[#BailancraftExe]" Arguments="--quick-tools" WorkingDirectory="INSTALLFOLDER" Icon="BailancraftQuickToolsIcon.ico" IconIndex="0" />
         <RegistryValue Root="HKLM" Key="Software\BailanCraft\Shortcuts" Name="QuickToolsDesktop" Type="integer" Value="1" KeyPath="yes" />

@@ -196,6 +196,7 @@ use workflows::optimize_ui;
 use workflows::print_ui;
 // BailanCraft: the Quick Tools window (`--quick-tools`) and the jobs it starts (`--quick-task`).
 pub use workflows::quick_sheet::QUICK_PREFS_KEY;
+pub use workflows::quick_cat::{JOBS as QUICK_CAT_JOBS, Pose as QuickCatPose, QUICK_CAT_PLACED_KEY, WINDOW as QUICK_CAT_WINDOW};
 pub use workflows::quick_tools::{QuickTask, WINDOW_ICON_PNG as QUICK_TOOLS_ICON_PNG};
 use workflows::scan_clean_ui;
 use workflows::web_print;
@@ -509,6 +510,8 @@ pub struct PdfCraftApp {
     pub pick_override: Option<Vec<String>>,
     /// BailanCraft: show the Quick Tools window instead of documents (`--quick-tools`).
     pub(crate) quick_tools: bool,
+    /// BailanCraft: show the Quick Tools cat instead (`--quick-cat`); `quick_tools` is on too.
+    pub(crate) quick_cat: Option<workflows::quick_cat::Cat>,
     /// BailanCraft: the Quick Tools job waiting for its PDF to open (`--quick-task`).
     pub(crate) quick_task: Option<QuickTask>,
     /// BailanCraft: record the BailanCraft launches Quick Tools asks for instead of starting them (tests).

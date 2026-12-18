@@ -1,0 +1,13 @@
+BailanCraft Quick Tools cat (poses.png): the calico cat of the Quick Tools cat window
+(`--quick-cat`), in thirteen poses of six frames each.
+
+Contributor-original: the pose sheet was generated on 2026-12-18 by the BailanCraft owner
+(LANNAFORGE) with ChatGPT's image generation, whose terms assign the output to the user; cut into
+a grid of equal cells (one row per pose, each frame's cat on the same spot) and saved as PNG for
+BailanCraft. No third-party artwork. Licensed like the rest of BailanCraft and PdfCraft, under
+either of
+
+  * Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+  * MIT license (https://opensource.org/licenses/MIT)
+
+at your option.

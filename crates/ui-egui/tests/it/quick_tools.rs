@@ -392,3 +392,118 @@ fn the_page_settings_speak_thai() {
     assert_eq!(saved, file.with_file_name("thai-pages (หน้า คู่).pdf"));
     assert_eq!(pages_in(&saved), 1);
 }
+
+/// BailanCraft: the Quick Tools cat (`--quick-cat`). The harness is larger than the cat's own
+/// window so its menu, a window of its own in the app, shows inside it here.
+fn cat() -> Harness<'static, PdfCraftApp> {
+    let mut h = Harness::builder().with_size(egui::vec2(700.0, 700.0)).build_eframe(|_cc| {
+        let mut app = PdfCraftApp::new();
+        app.set_option("language", "en").unwrap();
+        app.set_quick_cat(true);
+        app.quick_launches = Some(Vec::new());
+        app
+    });
+    h.run_steps(4);
+    h
+}
+
+/// A file dropped on the cat, as the windowing layer hands it over.
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+}
+
+fn launched(h: &Harness<'static, PdfCraftApp>) -> Vec<Vec<String>> {
+    h.state().quick_launches.clone().unwrap_or_default()
+}
+
+#[test]
+fn the_cats_plus_opens_its_menu_and_a_job_asks_for_its_files() {
+    let mut h = cat();
+    assert!(h.state().quick_cat_showing() && h.state().quick_tools_showing());
+    assert!(h.state().views.is_empty());
+    assert_eq!(h.state().quick_cat_menu(), None);
+    assert_eq!(h.state().quick_cat_pose(), Some(pdfcraft_ui_egui::QuickCatPose::Belly), "it starts on its back");
+    h.get_by_label("Quick Tools menu").click();
+    h.run_steps(3);
+    assert_eq!(h.state().quick_cat_menu(), Some(&[][..]));
+    assert_eq!(h.state().quick_cat_pose(), Some(pdfcraft_ui_egui::QuickCatPose::Peek), "it peeks while its menu is open");
+    for task in pdfcraft_ui_egui::QUICK_CAT_JOBS {
+        h.get_by_label(task.label());
+    }
+    h.get_by_label("All Quick Tools…");
+    h.get_by_label("Put the cat away");
+    // A job that finishes in Quick Tools opens that window on it, with the files chosen.
+    let file = fixture_file("cat-compress");
+    h.state_mut().pick_override = Some(vec![file.to_string_lossy().into_owned()]);
+    h.get_by_label("Reduce file size").click();
+    support::wait_until(&mut h, "the job to start", |app| app.quick_launches.as_ref().is_some_and(|l| !l.is_empty()));
+    assert_eq!(launched(&h), [vec!["--quick-tools".to_string(), "--quick-task".into(), "compress".into(), file.to_string_lossy().into_owned()]]);
+    assert_eq!(h.state().quick_cat_menu(), None, "the menu closes");
+    h.run_steps(2);
+    assert_eq!(h.state().quick_cat_pose(), Some(pdfcraft_ui_egui::QuickCatPose::Joy), "it jumps for joy");
+    // The cat itself opens nothing and stays.
+    assert!(h.state().views.is_empty() && h.state().quick_cat_showing());
+}
+
+#[test]
+fn files_dropped_on_the_cat_offer_the_jobs_that_take_them() {
+    let mut h = cat();
+    let image = std::env::temp_dir().join(format!("bailancraft-cat-{}-scan.png", std::process::id()));
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(image.clone())));
+    h.run_steps(3);
+    assert_eq!(h.state().quick_cat_menu(), Some(&[image.clone()][..]));
+    assert!(h.query_by_label("Combine PDFs").is_none(), "an image can't be combined as a PDF");
+    h.get_by_label("Images to PDF").click();
+    h.run_steps(3);
+    assert_eq!(launched(&h), [vec!["--quick-tools".to_string(), "--quick-task".into(), "images-to-pdf".into(), image.to_string_lossy().into_owned()]]);
+
+    // A job done in BailanCraft opens it on the PDF.
+    let pdf = fixture_file("cat-sign");
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(pdf.clone())));
+    h.run_steps(3);
+    assert!(h.query_by_label("Images to PDF").is_none());
+    h.get_by_label("Fill & Sign").click();
+    h.run_steps(3);
+    assert_eq!(launched(&h).last().cloned(), Some(vec!["--new-window".to_string(), "--quick-task".into(), "fill-sign".into(), pdf.to_string_lossy().into_owned()]));
+}
+
+#[test]
+fn the_cats_menu_opens_quick_tools_and_bailancraft() {
+    let mut h = cat();
+    h.get_by_label("Quick Tools menu").click();
+    h.run_steps(3);
+    h.get_by_label("All Quick Tools…").click();
+    h.run_steps(3);
+    h.get_by_label("Quick Tools menu").click();
+    h.run_steps(3);
+    h.get_by_label("Open BailanCraft").click();
+    h.run_steps(3);
+    assert_eq!(launched(&h), [vec!["--quick-tools".to_string()], vec!["--new-window".to_string()]]);
+    // The + closes the menu it opened.
+    h.get_by_label("Quick Tools menu").click();
+    h.run_steps(3);
+    assert!(h.state().quick_cat_menu().is_some());
+    h.get_by_label("Quick Tools menu").click();
+    h.run_steps(3);
+    assert_eq!(h.state().quick_cat_menu(), None);
+}
+
+#[test]
+fn quick_tools_shows_the_cat_and_opens_on_the_cats_job() {
+    let mut h = launcher("en");
+    h.get_by_label("Show the cat").click();
+    h.run_steps(2);
+    assert_eq!(h.state().quick_launches.as_ref().and_then(|l| l.last()).cloned(), Some(vec!["--quick-cat".to_string()]));
+    // `--quick-tools --quick-task compress a.pdf`, as the cat starts it: the job's settings.
+    let file = fixture_file("from-cat");
+    h.state_mut().begin_quick_tools_job(QuickTask::Compress, &[file.to_string_lossy().into_owned()]);
+    support::wait_until(&mut h, "the settings", |app| app.quick_job_stage().as_deref() == Some("settings"));
+}

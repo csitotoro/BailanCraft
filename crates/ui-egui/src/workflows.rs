@@ -14,6 +14,7 @@ pub(super) mod optimize_ui;
 pub(super) mod print_ui;
 pub(super) mod quick_jobs; // BailanCraft
 pub(super) mod quick_sheet; // BailanCraft
+pub mod quick_cat; // BailanCraft
 pub mod quick_tools;
 pub(super) mod scan_clean_ui;
 pub(super) mod web_print;

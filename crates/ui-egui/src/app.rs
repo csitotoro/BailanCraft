@@ -192,6 +192,7 @@ impl PdfCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             pick_override: None,
             quick_tools: false,
+            quick_cat: None,
             quick_task: None,
             quick_launches: None,
             quick_sheet: None,
@@ -424,6 +425,15 @@ impl PdfCraftApp {
 }
 
 impl eframe::App for PdfCraftApp {
+    /// BailanCraft: the cat's window is see-through around the cat; other windows keep eframe's
+    /// own colour, which their panels cover.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.quick_cat.is_some() {
+            return [0.0; 4];
+        }
+        egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
+    }
+
     /// While files are dragged over the window the system sends no pointer moves, so egui
     /// would keep the place the pointer entered at: tell it where the pointer really is, so the
     /// page grid can show (and use) the gap under it.
@@ -450,6 +460,10 @@ impl eframe::App for PdfCraftApp {
         // (quick-tools.ron) keeps the settings of the jobs that finish in it.
         if self.quick_tools {
             storage.set_string(crate::QUICK_PREFS_KEY, self.quick_prefs_json());
+            // The cat's place is the window's, which eframe keeps; this says there is one.
+            if self.quick_cat.as_ref().is_some_and(|c| c.placed) {
+                storage.set_string(crate::QUICK_CAT_PLACED_KEY, "1".to_string());
+            }
             return;
         }
         // eframe has just stored the window as it is now: not while it is minimized.
@@ -683,6 +697,16 @@ impl eframe::App for PdfCraftApp {
         // One-time 0.36 -> 0.37 panel persistence migration, before any panel stores or reads state.
         migrate_panel_state(ui);
         // BailanCraft: the Quick Tools window fills the app's window; notices still show above it.
+        // BailanCraft: the cat fills its small window; its menu is a window of its own.
+        if self.quick_cat.is_some() {
+            ctx.accesskit_node_builder(egui::accesskit_root_id(), |root| root.set_label(tl!("BailanCraft Quick Tools")));
+            workflows::quick_cat::show(self, ui);
+            if let Some(mut control) = self.control.take() {
+                control.finish_frame(&ctx, self);
+                self.control = Some(control);
+            }
+            return;
+        }
         if self.quick_tools {
             let title = tl!("BailanCraft Quick Tools");
             if self.window_title != title {

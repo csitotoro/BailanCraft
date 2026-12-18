@@ -32,9 +32,12 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
 - Build inputs beside the repo: `../craft-fonts` (Thai, Arabic, Hebrew, CJK faces; commit pinned in
   `.github/workflows/ci.yml`) and `../craft-i18n` (UI translations incl. `th`; commit in
   `craft-i18n.rev`). Without `CRAFT_FONTS_DIR`, Thai Add Text is refused.
-- `CRAFT_FONTS_DIR=../craft-fonts CRAFT_I18N_DIR=../craft-i18n cargo build --release -p pdfcraft -j 8`
-  (about 20 min cold). Same for `-p pdfcraft-cli`. Scope builds and tests to touched crates
-  (`cargo test -p <crate> -j 4`); a full `--workspace` build is slow on this machine.
+- `CRAFT_FONTS_DIR=C:/Users/thananuphat/craft-fonts CRAFT_I18N_DIR=C:/Users/thananuphat/craft-i18n cargo build --release -p pdfcraft -j 8`
+  (about 20 min cold). Same for `-p pdfcraft-cli`. Give both as absolute paths: a relative one is
+  read from the build script's crate folder, and the build then only warns ("building without
+  craft-fonts", "the interface is English only") and goes on without Thai. The installer script
+  sets `CRAFT_*_REQUIRED=1`, so there it is an error instead. Scope builds and tests to touched
+  crates (`cargo test -p <crate> -j 4`); a full `--workspace` build is slow on this machine.
 - Look at UI changes: `target/release/pdfcraft.exe --control ctl.txt file.pdf`, then
   `pdfcraft-cli ui --control ctl.txt screenshot --out x.png` (also `set key=language value=th`).
 - Engine checks without the UI: `pdfcraft-cli run --script steps.json --root DIR`
@@ -110,13 +113,17 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
 - Some UI strings have no Thai translation yet (e.g. the update dialog).
 
 ## Known test notes (this machine)
-- `pdfcraft` bin: three `single_instance` socket tests fail here (the AF_UNIX socket file is not
-  left behind, hand-off never connects), inside and outside the sandbox. They don't touch fork
-  code. In the real app a second launch opens its own window instead of a tab. Not yet compared
-  with upstream on another machine.
-- `pdfcraft-ui-egui --test it` sometimes dies with STATUS_ACCESS_VIOLATION mid-run (native code,
-  near fill_sign twice, editing once); reruns passed. Rerun before
-  suspecting a change.
+- Processes started from the Claude desktop app run in its package context, which redirects
+  `%LOCALAPPDATA%` and `%TEMP%`. AF_UNIX sockets there fail (bind works, connect gives
+  WSAEINVAL), so three `single_instance` tests of the `pdfcraft` bin fail when cargo runs them
+  from Claude, and a second launch started from Claude opens its own window. Started from
+  Explorer they pass (83/83, 2026-12-18). Run a built test binary outside the app with
+  `../BailanCraft-test/outside-app/tests.cmd`: put `pdfcraft [filter]` or `it [filter]` in its
+  `args.txt`, start it with `explorer.exe`, read `tests-out.txt`.
+- `pdfcraft-ui-egui --test it` sometimes dies with STATUS_ACCESS_VIOLATION mid-run when cargo
+  runs it from Claude (native code, near fill_sign twice, editing once, create once); reruns
+  passed. Started from Explorer it passed 1499/1499 twice (2026-12-18). Rerun, or run it outside
+  the app, before suspecting a change.
 - Six upstream update-flow tests are still `#[ignore]`d (written for the PdfCraft feed and
   wording); `an_unsigned_copy_offers_the_release_installer` covers the fork's flow.
 
@@ -141,6 +148,28 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   into a new PDF, optionally keeping bookmarks, saving the other pages, one file per page, and
   opening the result; these always ask for their pages. "Use these settings next time" (not for combine/images, whose order must be seen) is kept
   in quick-tools.ron (`QUICK_PREFS_KEY`); "Fine-tune in BailanCraft" falls back to `--quick-task`.
+- The Quick Tools cat (`--quick-cat`; Start menu "BailanCraft Quick Tools Cat"; "Show the cat" in
+  Quick Tools): `workflows/quick_cat.rs`, a frameless, see-through, always-on-top window without a
+  taskbar button. The cat is animated from `assets/quick-cat/poses.png`: 13 poses (`Pose`, one
+  row each) of 6 frames played at 6 a second (asleep 2, `SLEEP_FPS`), in 198×117 cells with the cat standing on the same
+  spot (`ANCHOR`). `Mood` picks the pose: resting on its back or sitting, now and then a stretch,
+  side, front or grumpy pose; waving when pointed at; wondering at dragged files (startled when no
+  job takes them); peeking while the menu is open; joy when a job starts; asleep after 90 s alone,
+  holding still (no redraws) 10 min later; turning its back for a second when put away. Between
+  frames `motion` moves the drawn cell (a textured mesh about the feet): every pose breathes, Joy
+  hops, Startled jumps and trembles, Wave rocks, Wonder tilts, Grumpy huffs, Stretch lengthens,
+  Back shrinks and fades; pointed at, it perks up a little; a new pose fades the old frame out
+  over 0.15 s. Redrawn at 30 a second while awake, 12 asleep. The
+  poses were cut from the owner's ChatGPT pose sheet (contributor-original) by
+  `../BailanCraft-test/quick-cat-source/cutter` (`cargo run --release -- <sheet.webp>
+  <poses.png>`; row cuts and column middles are constants there; prints the cell and anchor).
+  The + sits in a strip above the cat at the window's top right. Its + (or any click) opens a
+  menu in a viewport of its own: eight jobs,
+  All Quick Tools, Open BailanCraft, "Start the cat with Windows" (`HKCU\…\Run` value
+  "BailanCraft Quick Tools Cat"), Put the cat away. Files dropped on it narrow the menu to the jobs
+  taking them. Jobs finishing in Quick Tools start `--quick-tools --quick-task <job> <files>`
+  (Quick Tools opens on the job), the others `--new-window --quick-task`. One cat per session
+  (`single_instance::cat_lock`); its place is kept in quick-cat.ron.
 
 ## Updates (unsigned builds)
 - craft-update self-installs only when this exe and the new one carry the same Authenticode

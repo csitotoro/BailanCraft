@@ -71,6 +71,7 @@ Options:
   --create-images [images…]   put the images in one PDF and ask for the page DPI
   --control <file>            enable the UI control channel (pdfcraft-cli ui --control <file> …)
   --quick-tools               show the Quick Tools window (sixteen everyday jobs)
+  --quick-cat                 show the Quick Tools cat: a menu of everyday jobs from the screen's corner
   --quick-task <job> [files…] open the files and go to that job's tool (combine, split, rotate, nup,
                               header-footer, text-watermark, image-watermark, stamp, images-to-pdf,
                               pdf-to-images, ocr, compress, form, fill-sign, password, properties)
@@ -246,7 +247,9 @@ fn main() -> eframe::Result {
     }
     startup.files = rejoin_split_paths(startup.files, |p| std::path::Path::new(p).is_file());
     let may_hand_off = startup.may_hand_off();
-    let startup::Arguments { files, options, control_file, create_images, two_paged, quick_tools, quick_task, .. } = startup;
+    let startup::Arguments { files, options, control_file, create_images, two_paged, quick_tools, quick_task, quick_cat, .. } = startup;
+    // BailanCraft: the cat is a Quick Tools window of another shape.
+    let quick_tools = quick_tools || quick_cat;
     let integrated = cfg!(target_os = "macos");
     // GNOME on Wayland leaves the window frame to the app (src/decorations.rs).
     let window_controls = if cfg!(any(target_os = "macos", target_os = "windows")) { None } else { decorations::app_drawn() };
@@ -271,6 +274,16 @@ fn main() -> eframe::Result {
     // Absolute for this instance too: links relative to a document resolve against its folder,
     // never the working directory.
     let files = single_instance::absolute(&files);
+    // BailanCraft: one cat at a time: a launch while one is showing ends here. Held until exit.
+    let _cat = if quick_cat {
+        match single_instance::cat_lock() {
+            single_instance::CatLock::Taken => return Ok(()),
+            single_instance::CatLock::Held(file) => Some(file),
+            single_instance::CatLock::Unknown => None,
+        }
+    } else {
+        None
+    };
     // BailanCraft: the Quick Tools window takes no files, so it never listens for them: a PDF
     // opened while it runs goes to a BailanCraft window.
     let instance = if quick_tools {
@@ -283,17 +296,19 @@ fn main() -> eframe::Result {
         }
     };
     let choice = renderer_choice(std::env::var("PDFCRAFT_RENDERER").ok().as_deref());
-    let launch = Launch { files, options, control_file, create_images, integrated, window_controls, two_paged, quick_tools, quick_task };
+    let launch = Launch { files, options, control_file, create_images, integrated, window_controls, two_paged, quick_tools, quick_task, quick_cat };
     // Finder, Open With and the Dock deliver files as Apple events, not arguments; catch the one
     // that launched us as well as later ones. Lives until the event loop returns.
     #[cfg(target_os = "macos")]
     let apple_events = apple_events::AppleEvents::install();
     // Set once the app is created, which is after the renderer has started.
     let started = Rc::new(Cell::new(false));
-    let first = if choice == RendererChoice::Gl { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
+    // BailanCraft: the cat draws with OpenGL unless wgpu is asked for by name: wgpu's surfaces on
+    // Windows are opaque, which would put the cat on a white square.
+    let first = if choice == RendererChoice::Gl || (quick_cat && choice == RendererChoice::Auto) { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
     let result = eframe::run_native(
         pdfcraft_engine::brand::DATA_DIR,
-        native_options(launch.integrated, launch.window_controls.is_some(), first, launch.quick_tools),
+        native_options(launch.integrated, launch.window_controls.is_some(), first, launch.quick_tools, launch.quick_cat),
         app_creator(
             launch.clone(),
             Rc::clone(&started),
@@ -311,7 +326,7 @@ fn main() -> eframe::Result {
             log::error!("the GPU renderer (wgpu) didn't start: {e}. Starting with OpenGL instead; set PDFCRAFT_RENDERER=gl to skip wgpu.");
             eframe::run_native(
                 pdfcraft_engine::brand::DATA_DIR,
-                native_options(launch.integrated, launch.window_controls.is_some(), eframe::Renderer::Glow, launch.quick_tools),
+                native_options(launch.integrated, launch.window_controls.is_some(), eframe::Renderer::Glow, launch.quick_tools, launch.quick_cat),
                 app_creator(
                     launch,
                     started,
@@ -351,7 +366,7 @@ fn retry_with_gl(choice: RendererChoice, app_started: bool) -> bool {
 }
 
 /// The window and renderer settings for one run.
-fn native_options(integrated: bool, app_frame: bool, renderer: eframe::Renderer, quick_tools: bool) -> eframe::NativeOptions {
+fn native_options(integrated: bool, app_frame: bool, renderer: eframe::Renderer, quick_tools: bool, quick_cat: bool) -> eframe::NativeOptions {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(pdfcraft_engine::brand::NAME)
         .with_inner_size([1440.0, 920.0])
@@ -366,8 +381,21 @@ fn native_options(integrated: bool, app_frame: bool, renderer: eframe::Renderer,
         Err(e) => log::warn!("app icon: {e}"),
     }
     // BailanCraft: Quick Tools is a small window of its own, with the system's title bar (it has
-    // no tab strip to draw one in).
-    if quick_tools {
+    // no tab strip to draw one in). The cat has no frame and nothing around it, and stays above
+    // other windows without a taskbar button of its own.
+    if quick_cat {
+        let size = pdfcraft_ui_egui::QUICK_CAT_WINDOW;
+        viewport = viewport
+            .with_title(pdfcraft_engine::brand::NAME)
+            .with_inner_size(size)
+            .with_min_inner_size(size)
+            .with_max_inner_size(size)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_resizable(false);
+    } else if quick_tools {
         viewport = viewport.with_title("BailanCraft").with_inner_size([780.0, 640.0]).with_min_inner_size([560.0, 420.0]);
     } else {
         if integrated {
@@ -379,8 +407,15 @@ fn native_options(integrated: bool, app_frame: bool, renderer: eframe::Renderer,
         }
     }
     // BailanCraft: Quick Tools keeps its window's place in a file of its own; it reads
-    // BailanCraft's settings (`main_settings`) but never writes them.
-    let persistence_path = settings_dir().map(|d| d.join(if quick_tools { "quick-tools.ron" } else { "app.ron" }));
+    // BailanCraft's settings (`main_settings`) but never writes them. So does the cat.
+    let file = if quick_cat {
+        "quick-cat.ron"
+    } else if quick_tools {
+        "quick-tools.ron"
+    } else {
+        "app.ron"
+    };
+    let persistence_path = settings_dir().map(|d| d.join(file));
     // Set explicitly, so the renderer never depends on which one eframe defaults to.
     let mut native = eframe::NativeOptions { viewport, persistence_path, renderer, ..Default::default() };
     // PdfCraft installs its own last-resort system face (`PDFCRAFT_SYSTEM_FONTS`); eframe's
@@ -407,6 +442,8 @@ struct Launch {
     quick_tools: bool,
     /// BailanCraft: the Quick Tools job to open the files for (`--quick-task`).
     quick_task: Option<String>,
+    /// BailanCraft: the Quick Tools cat (`--quick-cat`).
+    quick_cat: bool,
 }
 
 /// Whether the window is a native Wayland one (not X11 or XWayland).
@@ -427,7 +464,7 @@ fn app_creator<'a>(
     instance: Option<&'a single_instance::Server>,
     #[cfg(target_os = "macos")] apple_events: &'a apple_events::AppleEvents,
 ) -> eframe::AppCreator<'a> {
-    let Launch { files, options, control_file, create_images, integrated, window_controls, two_paged, quick_tools, quick_task } = launch;
+    let Launch { files, options, control_file, create_images, integrated, window_controls, two_paged, quick_tools, quick_task, quick_cat } = launch;
     Box::new(move |cc| {
         started.set(true);
         let mut app = PdfCraftApp::new();
@@ -448,6 +485,9 @@ fn app_creator<'a>(
             app.restore(&json);
         }
         app.set_quick_tools(quick_tools);
+        if quick_cat {
+            app.set_quick_cat(cc.storage.and_then(|s| s.get_string(pdfcraft_ui_egui::QUICK_CAT_PLACED_KEY)).is_some());
+        }
         if let Some(json) = cc.storage.filter(|_| quick_tools).and_then(|s| s.get_string(pdfcraft_ui_egui::QUICK_PREFS_KEY)) {
             app.restore_quick_prefs(&json);
         }
@@ -514,7 +554,10 @@ fn app_creator<'a>(
                 app.notify(e);
             }
         } else if quick_tools {
-            // BailanCraft: the Quick Tools window opens no documents.
+            // BailanCraft: the Quick Tools window opens no documents; with a job, it opens on it.
+            if let Some(task) = quick_task.as_deref().and_then(pdfcraft_ui_egui::QuickTask::parse).filter(|_| !quick_cat) {
+                app.begin_quick_tools_job(task, &files);
+            }
         } else if let Some(task) = quick_task.as_deref().and_then(pdfcraft_ui_egui::QuickTask::parse) {
             // BailanCraft: a Quick Tools job, in a window of its own: its files, then its tool.
             app.begin_quick_task(task, &files);

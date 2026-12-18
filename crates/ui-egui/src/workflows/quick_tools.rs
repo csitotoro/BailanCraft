@@ -247,6 +247,13 @@ impl PdfCraftApp {
         }
     }
 
+    /// `--quick-tools --quick-task <job> <files…>` (from the cat): the Quick Tools window opens on
+    /// that job.
+    pub fn begin_quick_tools_job(&mut self, task: QuickTask, files: &[String]) {
+        let paths: Vec<std::path::PathBuf> = files.iter().map(std::path::PathBuf::from).collect();
+        self.quick_files_chosen(task, &paths);
+    }
+
     /// The job waiting for its PDF: run once the document is showing. Called every frame.
     pub(crate) fn poll_quick_task(&mut self) {
         let Some(task) = self.quick_task else { return };
@@ -279,7 +286,7 @@ impl PdfCraftApp {
 
     /// Ask for `task`'s files, then start it.
     #[cfg(not(target_arch = "wasm32"))]
-    fn pick_for_quick_task(&mut self, task: QuickTask) {
+    pub(crate) fn pick_for_quick_task(&mut self, task: QuickTask) {
         let dialog = rfd::AsyncFileDialog::new();
         let dialog = match task.files() {
             Files::Images => dialog.add_filter(tl!("Images"), &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "gif", "webp"]),
@@ -331,6 +338,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let mut chosen: Option<QuickTask> = None;
     let mut dropped_on: Option<QuickTask> = None;
     let mut open_app = false;
+    let mut show_cat = false;
     egui::Panel::bottom("quick-tools-footer").frame(egui::Frame::new().fill(t.panel).inner_margin(egui::Margin::symmetric(16, 10))).show(
         ui,
         |ui| {
@@ -343,6 +351,10 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::widgets::pill_button(ui, tl!("Open BailanCraft"), false).clicked() {
                         open_app = true;
+                    }
+                    // BailanCraft: the cat that opens these jobs from the corner of the screen.
+                    if super::quick_cat::show_cat_button(ui, tl!("Show the cat")).clicked() {
+                        show_cat = true;
                     }
                 });
             });
@@ -421,6 +433,9 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let _ = chosen;
     if open_app {
         app.launch_bailancraft(vec!["--new-window".to_string()]);
+    }
+    if show_cat {
+        app.launch_bailancraft(vec!["--quick-cat".to_string()]);
     }
     // Keep the drop highlight following the pointer while files are dragged over.
     if dragging {

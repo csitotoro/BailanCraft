@@ -582,6 +582,16 @@ fn bailancraft_thai(s: &str) -> Option<&'static str> {
         "Choose images for this tool" => "เลือกไฟล์รูปภาพสำหรับเครื่องมือนี้",
         "Drop the files on one of the tools" => "วางไฟล์บนปุ่มเครื่องมือที่ต้องการ",
         "Couldn't start BailanCraft: {e}" => "เปิด BailanCraft ไม่ได้: {e}",
+        // The Quick Tools cat (workflows/quick_cat.rs).
+        "Quick Tools menu" => "เมนูเครื่องมือด่วน",
+        "Click for the Quick Tools menu, or drop files on the cat" => "คลิกเพื่อเปิดเมนูเครื่องมือด่วน หรือลากไฟล์มาวางบนแมว",
+        "Pick a job, then choose its files" => "เลือกงาน แล้วเลือกไฟล์",
+        "Pick a job for these files" => "เลือกงานสำหรับไฟล์เหล่านี้",
+        "No job here takes these files" => "ไม่มีงานในเมนูนี้ที่ใช้ไฟล์เหล่านี้ได้",
+        "All Quick Tools…" => "เครื่องมือด่วนทั้งหมด…",
+        "Start the cat with Windows" => "เปิดแมวพร้อม Windows",
+        "Put the cat away" => "ปิดแมว",
+        "Show the cat" => "เรียกแมว",
         // Quick Tools jobs that finish in its window (workflows/quick_sheet.rs).
         "Finishes in this window" => "ทำเสร็จในหน้าต่างนี้",
         "Finish or go back from this job first" => "ทำงานนี้ให้เสร็จหรือกดย้อนกลับก่อน",

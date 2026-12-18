@@ -13,6 +13,8 @@ pub(super) struct Arguments {
     pub quick_tools: bool,
     /// BailanCraft: open the files for this Quick Tools job (`--quick-task <job>`).
     pub quick_task: Option<String>,
+    /// BailanCraft: show the Quick Tools cat (`--quick-cat`).
+    pub quick_cat: bool,
     pub version: bool,
     pub help: bool,
 }
@@ -22,6 +24,7 @@ impl Arguments {
         !self.new_window && !self.files.is_empty() && self.options.is_empty() && self.control_file.is_none() && !self.create_images && !self.two_paged
             && !self.quick_tools
             && self.quick_task.is_none()
+            && !self.quick_cat
     }
 
     pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
@@ -41,6 +44,7 @@ impl Arguments {
                 "--create-images" => parsed.create_images = true,
                 "--quick-tools" => parsed.quick_tools = true,
                 "--quick-task" => parsed.quick_task = args.next(),
+                "--quick-cat" => parsed.quick_cat = true,
                 "--new-window" => parsed.new_window = true,
                 "--two-paged" => parsed.two_paged = true,
                 flag if flag.starts_with("--two-paged=") => {
@@ -114,6 +118,9 @@ mod tests {
         assert_eq!(job.files, ["a.pdf"]);
         assert!(job.options.is_empty());
         assert!(!job.may_hand_off() && !parse(&["--quick-task", "combine", "a.pdf", "b.pdf"]).may_hand_off());
+        let cat = parse(&["--quick-cat"]);
+        assert!(cat.quick_cat && cat.options.is_empty() && cat.files.is_empty() && !cat.quick_tools);
+        assert!(!parse(&["--quick-cat", "a.pdf"]).may_hand_off());
     }
 
     #[test]
