@@ -1,6 +1,6 @@
 //! BailanCraft: the Quick Tools cat (`--quick-cat`, the "BailanCraft Quick Tools Cat" shortcut).
-//! A calico cat in a small window of its own, without a frame, above the other windows. The +
-//! above it (or a click anywhere on it) opens a menu of the everyday jobs;
+//! A calico cat in a small window of its own, without a frame, above the other windows. A click
+//! on it opens a menu of the everyday jobs (pointed at, it says so);
 //! files dropped on it open the menu for those files. Dragging moves it, and it keeps its place.
 //!
 //! A job asks for its files here, then starts the job like the Quick Tools window does: one that
@@ -47,15 +47,12 @@ const ROUND: f64 = FRAMES as f64 / FPS;
 /// Kept in the cat's settings file (quick-cat.ron) once its window has a place of its own.
 pub const QUICK_CAT_PLACED_KEY: &str = "quick-cat-placed";
 
-/// The cat's window, in points: a cell at a little under its own size, with a strip along the
-/// top for the + button.
-pub const WINDOW: [f32; 2] = [190.0, 136.0];
+/// The cat's window, in points: a cell at a little under its own size, with a little room above
+/// it for the cat to hop and stretch.
+pub const WINDOW: [f32; 2] = [190.0, 120.0];
 
-/// The strip above the cat for the + button, in points.
-const TOP: f32 = 26.0;
-
-/// The + button's radius, in points.
-const PLUS: f32 = 10.0;
+/// The room above the cat, in points.
+const TOP: f32 = 10.0;
 
 /// A pose: its row in [`POSES_PNG`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -498,7 +495,6 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let now = ctx.input(|i| i.time);
     let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
     let dragged: Option<Vec<PathBuf>> = ui.input(|i| (!i.raw.hovered_files.is_empty()).then(|| i.raw.hovered_files.iter().filter_map(|f| f.path.clone()).collect()));
-    let dragging_files = dragged.is_some();
     // Files whose names the system doesn't give while they're dragged are taken to suit a job.
     let files_suit = dragged.map(|paths| paths.is_empty() || !jobs_for(&paths).is_empty());
     let Some(cat) = app.quick_cat.as_mut() else { return };
@@ -524,19 +520,16 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     }
     let texture = cat.texture.get_or_insert_with(|| load(&ctx)).clone();
     let area = ui.max_rect();
-    // A cell keeps its shape, the cat standing a little above the window's bottom edge, with the
-    // + in the strip above it.
+    // A cell keeps its shape, the cat standing a little above the window's bottom edge. The cat
+    // itself is the button: a click or files dropped on it open the menu.
     let scale = ((area.width() - 4.0) / CELL[0]).min((area.height() - TOP) / CELL[1]).max(0.1);
     let feet = pos2(area.center().x, area.bottom() - 3.0);
     let cell = Rect::from_min_size(feet - vec2(ANCHOR[0], ANCHOR[1]) * scale, vec2(CELL[0], CELL[1]) * scale);
     let body = ui.interact(cell, ui.scope_id().with("quick-cat"), Sense::click_and_drag());
-    let centre = pos2(area.right() - PLUS - 4.0, area.top() + PLUS + 3.0);
-    let plus_rect = Rect::from_center_size(centre, Vec2::splat(PLUS * 2.0 + 4.0));
-    let plus = ui.interact(plus_rect, ui.scope_id().with("quick-cat-plus"), Sense::click());
     let label = tl!("Quick Tools menu");
-    plus.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let plus = theme::hand(plus).on_hover_text(tl!("Click for the Quick Tools menu, or drop files on the cat"));
-    let seen = Signals { hovered: body.hovered() || plus.hovered(), files: files_suit, menu: cat.menu };
+    body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let body = theme::hand(body);
+    let seen = Signals { hovered: body.hovered(), files: files_suit, menu: cat.menu };
     let mood = cat.mood.get_or_insert_with(|| Mood::new(now, u64::from(std::process::id()).rotate_left(32) ^ now.to_bits()));
     let (pose, frame, wait) = mood.update(now, seen);
     // Holding still asleep, it doesn't breathe either: nothing is redrawn.
@@ -546,7 +539,11 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         paint_frame(ui.painter(), texture.id(), feet, scale, before, before_frame, Motion { alpha: m.alpha * alpha, ..m });
     }
     paint_frame(ui.painter(), texture.id(), feet, scale, pose, frame, moving(motion(pose, mood.age(now), now, mood.perk())));
-    paint_plus(ui, centre, PLUS, plus.hovered() || dragging_files, cat.menu);
+    // Pointed at, it says what a click does, in a line along the window's top (a tooltip would
+    // sit under the pointer, over the cat).
+    if body.hovered() && !cat.menu {
+        paint_hint(ui, area, tl!("Click for the menu, or drop files on the cat"));
+    }
     if mood.gone(now) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
@@ -557,7 +554,7 @@ pub(crate) fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
     let recently_closed = cat.closed_at.is_some_and(|t| now - t < 0.4);
-    if (plus.clicked() || body.clicked() || body.secondary_clicked()) && !recently_closed {
+    if (body.clicked() || body.secondary_clicked()) && !recently_closed {
         if cat.menu {
             cat.menu = false;
         } else {
@@ -695,26 +692,16 @@ fn sitting_cat() -> Option<egui::ColorImage> {
     Some(egui::ColorImage::new([right - left + 1, bottom - top + 1], pixels))
 }
 
-/// The + above the cat: the accent colour, brighter while pointed at or waiting for files.
-fn paint_plus(ui: &egui::Ui, centre: egui::Pos2, radius: f32, lit: bool, open: bool) {
+/// The hint above the cat: small text on a card along the window's top, wrapped if it is wider.
+fn paint_hint(ui: &egui::Ui, area: Rect, text: &str) {
     let t = Tokens::get(ui.ctx());
+    let (pad_x, pad_y) = (6.0, 3.0);
+    let galley = ui.painter().layout(text.to_owned(), theme::regular(11.0), t.text, (area.width() - 4.0 - 2.0 * pad_x).max(10.0));
+    let size = galley.size() + vec2(2.0 * pad_x, 2.0 * pad_y);
+    let card = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.top() + 2.0), size);
     let painter = ui.painter();
-    if lit || open {
-        painter.circle_filled(centre, radius + 4.0, t.accent.gamma_multiply(0.25));
-    }
-    painter.circle_filled(centre + vec2(0.0, 1.5), radius, Color32::from_black_alpha(40));
-    painter.circle(centre, radius, if lit { t.accent.gamma_multiply(0.85) } else { t.accent }, Stroke::new(2.0, Color32::WHITE));
-    let arm = radius * 0.5;
-    let stroke = Stroke::new((radius * 0.22).max(2.0), Color32::WHITE);
-    if open {
-        // A × while the menu is open: the same click closes it.
-        let d = arm * std::f32::consts::FRAC_1_SQRT_2;
-        painter.line_segment([centre + vec2(-d, -d), centre + vec2(d, d)], stroke);
-        painter.line_segment([centre + vec2(-d, d), centre + vec2(d, -d)], stroke);
-    } else {
-        painter.line_segment([centre - vec2(arm, 0.0), centre + vec2(arm, 0.0)], stroke);
-        painter.line_segment([centre - vec2(0.0, arm), centre + vec2(0.0, arm)], stroke);
-    }
+    painter.rect(card, CornerRadius::same(5), t.card.gamma_multiply(0.96), Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    painter.galley(card.min + vec2(pad_x, pad_y), galley, t.text);
 }
 
 /// The menu, in a window of its own beside the cat. `None` until something is picked.
@@ -985,6 +972,21 @@ mod tests {
             }
         }
         assert_eq!(decode(b"not a png"), None);
+    }
+
+    /// The window leaves room above the tallest pose for it to grow when it breathes or perks up.
+    #[test]
+    fn the_window_fits_the_tallest_pose() {
+        let image = decode(POSES_PNG).expect("the poses decode");
+        let [cw, ch] = CELL.map(|v| v as usize);
+        let scale = ((WINDOW[0] - 4.0) / CELL[0]).min((WINDOW[1] - TOP) / CELL[1]);
+        let top = (0..ch)
+            .find(|&y| Pose::ALL.iter().any(|p| (0..cw * FRAMES).any(|x| image.pixels[(p.row() * ch + y) * image.size[0] + x].a() > 100)))
+            .expect("a cat");
+        let feet = WINDOW[1] - 3.0;
+        let grown = 1.016 * 1.035;
+        let highest = feet - (ANCHOR[1] - top as f32) * scale * grown;
+        assert!(highest >= 1.0, "the cat's top at {highest}");
     }
 
     /// The "Show the cat" button's picture: the sitting cat, cut close.

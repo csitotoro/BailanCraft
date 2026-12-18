@@ -163,7 +163,7 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   poses were cut from the owner's ChatGPT pose sheet (contributor-original) by
   `../BailanCraft-test/quick-cat-source/cutter` (`cargo run --release -- <sheet.webp>
   <poses.png>`; row cuts and column middles are constants there; prints the cell and anchor).
-  The + sits in a strip above the cat at the window's top right. Its + (or any click) opens a
+  There is no button: a click on the cat (pointed at, a one-line hint along the window's top says so, `paint_hint`, not a tooltip, which would cover the cat; its accessible name is "Quick Tools menu") opens a
   menu in a viewport of its own: eight jobs,
   All Quick Tools, Open BailanCraft, "Start the cat with Windows" (`HKCU\…\Run` value
   "BailanCraft Quick Tools Cat"), Put the cat away. Files dropped on it narrow the menu to the jobs

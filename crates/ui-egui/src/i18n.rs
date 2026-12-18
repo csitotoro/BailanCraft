@@ -584,7 +584,7 @@ fn bailancraft_thai(s: &str) -> Option<&'static str> {
         "Couldn't start BailanCraft: {e}" => "เปิด BailanCraft ไม่ได้: {e}",
         // The Quick Tools cat (workflows/quick_cat.rs).
         "Quick Tools menu" => "เมนูเครื่องมือด่วน",
-        "Click for the Quick Tools menu, or drop files on the cat" => "คลิกเพื่อเปิดเมนูเครื่องมือด่วน หรือลากไฟล์มาวางบนแมว",
+        "Click for the menu, or drop files on the cat" => "คลิกเพื่อเปิดเมนู หรือวางไฟล์บนแมว",
         "Pick a job, then choose its files" => "เลือกงาน แล้วเลือกไฟล์",
         "Pick a job for these files" => "เลือกงานสำหรับไฟล์เหล่านี้",
         "No job here takes these files" => "ไม่มีงานในเมนูนี้ที่ใช้ไฟล์เหล่านี้ได้",

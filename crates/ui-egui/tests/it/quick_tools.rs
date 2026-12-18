@@ -425,7 +425,7 @@ fn launched(h: &Harness<'static, PdfCraftApp>) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn the_cats_plus_opens_its_menu_and_a_job_asks_for_its_files() {
+fn clicking_the_cat_opens_its_menu_and_a_job_asks_for_its_files() {
     let mut h = cat();
     assert!(h.state().quick_cat_showing() && h.state().quick_tools_showing());
     assert!(h.state().views.is_empty());
