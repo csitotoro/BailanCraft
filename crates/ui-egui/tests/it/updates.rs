@@ -238,6 +238,8 @@ fn bailancraft_never_asks_the_upstream_release_feed() {
 /// of BailanCraft isn't signed … so it doesn't install updates". Its own prompt offers Update when
 /// the release has an MSI with a published checksum (downloaded, checked, started), and Download
 /// otherwise; an up-to-date check still says so.
+/// Windows only: elsewhere every copy counts as signed (`manual_update::unsigned_copy`), so
+/// craft-update's own prompt shows.
 #[test]
 fn an_unsigned_copy_offers_the_release_installer() {
     let with_msi = |hash: Option<&str>| -> UpdateSource {
@@ -261,7 +263,7 @@ fn an_unsigned_copy_offers_the_release_installer() {
         settle(&mut h);
         h
     };
-    if !pdfcraft_engine::brand::UPDATE_CHECK {
+    if !pdfcraft_engine::brand::UPDATE_CHECK || !cfg!(windows) {
         return;
     }
     let mut h = open(with_msi(Some("d9bbea085c17430428cc6ee6b6cbcdf67aee5e3bd9b6ebd02f4f39055057fa25")));
