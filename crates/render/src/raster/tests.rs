@@ -5380,7 +5380,7 @@ fn a_curve_scaled_past_any_page_is_drawn_without_billions_of_lines() {
         });
         let page = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{what} must render"));
         assert!(page.error.is_none(), "{what}: {:?}", page.error);
-        let darkness: Vec<bool> = page.rgba.chunks_exact(4).map(|px| px[0] < 128).collect();
+        let darkness: Vec<bool> = page.rgba.as_chunks::<4>().0.iter().map(|px| px[0] < 128).collect();
         assert!(!darkness.is_empty(), "{what}: no pixels");
         assert!(darkness.iter().all(|&d| d == dark), "{what}: the page should be all {}", if dark { "dark" } else { "white" });
     }
