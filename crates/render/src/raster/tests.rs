@@ -5353,6 +5353,39 @@ fn a_rectangle_is_still_painted_as_a_rectangle() {
     }
 }
 
+/// BailanCraft (hayro patch 29): a curve scaled by 10^18 covers the 40 pt page. vello flattened
+/// every curve reaching the canvas into √(size / 0.25 px) lines: the nightly fuzz found a glyph
+/// at a font size of 3×10^19 that asked for 4 GiB (an abort under CI's memory cap; 24 GB
+/// without one), and this curve took 14 GB before vello panicked. Huge curves are now cut into
+/// a bounded number of lines first, and the page still comes out as drawn: inside the curve,
+/// filled or clipped, it is all dark; a hairline along the curve, which never crosses the page,
+/// leaves it white.
+#[test]
+fn a_curve_scaled_past_any_page_is_drawn_without_billions_of_lines() {
+    // The unit dome 0 0 m 0 1 1 1 1 0 c h, scaled by 10^18 and placed so that its inside point
+    // (0.5, 0.3) is the middle of the page.
+    let place = "1000000000000000000 0 0 1000000000000000000 -499999999999999980 -299999999999999980 cm";
+    let dome = "0 0 m 0 1 1 1 1 0 c h";
+    let cases = [
+        (format!("0 0 0 rg {place} {dome} f"), true, "a filled curve"),
+        (format!("{place} {dome} W n 0 0 0 rg 0 0 1 1 re f"), true, "a curve clipping a fill"),
+        (format!("0 0 0 RG 0.000000000000000001 w {place} {dome} S"), false, "a stroked curve"),
+    ];
+    for (content, dark, what) in cases {
+        let pdf = one_page_pdf(content.as_bytes(), "");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut r = PageRenderer::new(Arc::new(pdf), RenderConfig::default());
+            let _ = tx.send(r.render(RenderRequest { page: 0, kind: RequestKind::Pixels, tile: None, scale: 1.0, tag: 0, preview: false }));
+        });
+        let page = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{what} must render"));
+        assert!(page.error.is_none(), "{what}: {:?}", page.error);
+        let darkness: Vec<bool> = page.rgba.chunks_exact(4).map(|px| px[0] < 128).collect();
+        assert!(!darkness.is_empty(), "{what}: no pixels");
+        assert!(darkness.iter().all(|&d| d == dark), "{what}: the page should be all {}", if dark { "dark" } else { "white" });
+    }
+}
+
 /// A one-page PDF whose content is the stream `stream`, with the entries `dict` in its
 /// dictionary.
 fn one_page_pdf(stream: &[u8], dict: &str) -> Vec<u8> {

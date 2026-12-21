@@ -670,6 +670,60 @@ fn may_paint_canvas(
     width: u16,
     height: u16,
 ) -> bool {
+    let points = control_box(path);
+    let grow = reach + DRAW_SLACK;
+    let device = transform
+        .transform_rect_bbox(points.inflate(grow, grow))
+        .inflate(2.0, 2.0);
+    paints_canvas(device, width, height)
+}
+
+/// BailanCraft patch: the device size (pixels, larger side of the control-point box) above which
+/// a path's curves are flattened here, with a coarser tolerance, before the rasterizer sees them.
+/// No page reaches it (14 400 pt, the largest PDF page, is about 1.2 million pixels at a 6400%
+/// zoom), so real drawings are untouched.
+const HUGE_CURVE_EXTENT: f64 = (1u64 << 22) as f64;
+
+/// BailanCraft patch: the flattening tolerance of a huge path is its extent over this, so a curve
+/// becomes at most a few thousand lines (kurbo cuts about √(extent / tolerance) of them); at
+/// [`HUGE_CURVE_EXTENT`] that is the rasterizer's own 0.25 px.
+const HUGE_CURVE_STEPS: f64 = (1u64 << 24) as f64;
+
+/// BailanCraft patch: `path` (drawn with `transform`) with its curves turned into lines when it
+/// is huge on the device, or `None` to draw it as it is. vello flattens a curve into lines in
+/// proportion to √(its size / 0.25 px) and keeps every curve that reaches the canvas, so a glyph
+/// at a font size of 3×10¹⁹ (a fuzzed `Tf`) asked for billions of points: tens of GB, or an
+/// abort when the allocation failed. Lines cost one segment at any size. A transform that
+/// flattens everything onto a line paints nothing and gives an empty path.
+fn tamed_huge_curves(path: &BezPath, transform: Affine) -> Option<BezPath> {
+    if !path
+        .elements()
+        .iter()
+        .any(|el| matches!(el, kurbo::PathEl::QuadTo(..) | kurbo::PathEl::CurveTo(..)))
+    {
+        return None;
+    }
+    let device = transform.transform_rect_bbox(control_box(path));
+    let extent = device.width().max(device.height());
+    if !extent.is_finite() || extent <= HUGE_CURVE_EXTENT {
+        return None;
+    }
+    let det = transform.determinant();
+    if !det.is_finite() || det == 0.0 {
+        return Some(BezPath::new());
+    }
+    let mut lines = BezPath::new();
+    kurbo::flatten(transform * path.clone(), extent / HUGE_CURVE_STEPS, |el| {
+        lines.push(el)
+    });
+    // Affine maps send lines to lines, so the user-space path is exactly these lines.
+    lines.apply_affine(transform.inverse());
+    Some(lines)
+}
+
+/// The box of `path`'s points and control points (a curve stays inside their hull); an empty
+/// path gives an inverted, infinite box.
+fn control_box(path: &BezPath) -> Rect {
     let mut points = Rect::new(
         f64::INFINITY,
         f64::INFINITY,
@@ -692,11 +746,7 @@ fn may_paint_canvas(
             kurbo::PathEl::ClosePath => {}
         }
     }
-    let grow = reach + DRAW_SLACK;
-    let device = transform
-        .transform_rect_bbox(points.inflate(grow, grow))
-        .inflate(2.0, 2.0);
-    paints_canvas(device, width, height)
+    points
 }
 
 /// PdfCraft patch: whether a `rect` drawn with `transform` can paint a pixel of a `width` ×
@@ -1545,6 +1595,9 @@ impl Renderer {
 
         self.ctx.set_fill_rule(convert_fill_rule(fill));
         self.ctx.set_transform(Affine::IDENTITY);
+        // BailanCraft patch: see `tamed_huge_curves` (clip paths are already in device space).
+        let tamed = tamed_huge_curves(clip_path, Affine::IDENTITY);
+        let clip_path = tamed.as_ref().unwrap_or(clip_path);
         self.ctx.push_clip_path(clip_path);
 
         self.ctx.set_transform(old_transform);
@@ -1992,6 +2045,9 @@ impl Renderer {
         if !may_paint_canvas(path, transform, reach, self.ctx.width(), self.ctx.height()) {
             return;
         }
+        // BailanCraft patch: see `tamed_huge_curves`.
+        let tamed = tamed_huge_curves(path, transform);
+        let path = tamed.as_ref().unwrap_or(path);
 
         // PdfCraft patch: apply the reading-colours mapping before painting.
         let paint = self.replaced(paint, is_text);
@@ -2021,6 +2077,9 @@ impl Renderer {
         if !may_paint_canvas(path, transform, 0.0, self.ctx.width(), self.ctx.height()) {
             return;
         }
+        // BailanCraft patch: see `tamed_huge_curves`.
+        let tamed = tamed_huge_curves(path, transform);
+        let path = tamed.as_ref().unwrap_or(path);
 
         // PdfCraft patch: apply the reading-colours mapping before painting.
         let paint = self.replaced(paint, is_text);
