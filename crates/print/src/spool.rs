@@ -191,14 +191,24 @@ fn spooled(job: &Job) -> Job {
     }
 }
 
+/// `pdf` as it goes to the spooler. BailanCraft: on Windows, embedded fonts of the same name get
+/// names of their own ([`crate::font_names`]); some drivers mix such fonts up and drop letters.
+fn spooled_pdf(pdf: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    #[cfg(windows)]
+    if let Some(renamed) = crate::font_names::with_distinct_font_names(pdf) {
+        return renamed.into();
+    }
+    pdf.into()
+}
+
 pub fn submit(pdf: &[u8], job: &Job) -> Result<String, crate::PrintError> {
-    craft_print::submit(pdf, &spooled(job)).map_err(|e| crate::PrintError::Spool(e.to_string()))
+    craft_print::submit(&spooled_pdf(pdf), &spooled(job)).map_err(|e| crate::PrintError::Spool(e.to_string()))
 }
 
 /// [`submit`], told `(sent, sheets)` as each sheet reaches the spooler (Windows; CUPS takes the
 /// whole PDF at once and reports nothing).
 pub fn submit_with_progress(pdf: &[u8], job: &Job, progress: &mut dyn FnMut(usize, usize)) -> Result<String, crate::PrintError> {
-    craft_print::submit_with_progress(pdf, &spooled(job), progress).map_err(|e| crate::PrintError::Spool(e.to_string()))
+    craft_print::submit_with_progress(&spooled_pdf(pdf), &spooled(job), progress).map_err(|e| crate::PrintError::Spool(e.to_string()))
 }
 
 pub fn open_printer_preferences(printer: &str) -> Result<(), crate::PrintError> {

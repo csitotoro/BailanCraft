@@ -126,6 +126,16 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   edited row can give two spaces where a shaped run starts with one.
 - Some UI strings have no Thai translation yet (e.g. the update dialog).
 
+## Printing on Windows
+- The print-ready PDF is drawn by `Windows.Data.Pdf` through Direct2D into XPS (craft-print, winprint);
+  the driver turns that into the printer's language. The FF ApeosPort PCL 6 drivers merge XPS fonts of
+  one name under the first one's `maxp`, so letters with more points don't print (Word/Excel embed a
+  Thai face twice: WinAnsi and Identity-H). `crates/print/src/font_names.rs` gives same-named embedded
+  fonts names of their own just before spooling (`spool::spooled_pdf`), never in a saved PDF.
+- To see what a printer gets without paper: `../BailanCraft-test/xps-dump` (`xps-dump in.pdf out.xps`,
+  then `xps-to-file "<printer>" in.xps out.prn`, which writes the driver's output to a file); the
+  ignored test `write_what_the_spooler_gets` writes the PDF the spooler is given.
+
 ## Known test notes (this machine)
 - Processes started from the Claude desktop app run in its package context, which redirects
   `%LOCALAPPDATA%` and `%TEMP%`. AF_UNIX sockets there fail (bind works, connect gives

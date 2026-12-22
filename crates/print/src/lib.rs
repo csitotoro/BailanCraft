@@ -28,6 +28,8 @@ mod tests;
 pub use range::{Subset, select_listed, select_pages};
 
 mod error;
+#[cfg(any(windows, test))]
+mod font_names;
 mod imposition;
 mod settings;
 mod sheets;
