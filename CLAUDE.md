@@ -121,8 +121,9 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   multiplied by `fonts::letter_size` (`LetterSize::fit`, compared letter by letter; differences
   under 6 % are left) unless the user picked a size. The font's own installed face comes first,
   for Latin-only lines too (`rewrite::installed_face_completes`; off in `pdfcraft-edit` tests unless
-  `INSTALLED_FACES` is set, since results would depend on the computer). A word with a letter the
-  subset lacks goes to the stand-in whole (`words_to_replace`). The inline editor shows the same
+  `INSTALLED_FACES` is set, since results would depend on the computer). A line with a
+  letter its subset lacks is drawn whole in that face (`whole_face`; two resources read back as
+  separate boxes), or, without it, the word goes to the stand-in whole (`words_to_replace`). The inline editor shows the same
   sizes while typing: `edit_text_ui/layout.rs` puts the installed face, then the interface's Latin
   and Thai faces scaled by that fit (`fitted_stack`), behind each source font.
 - Anything put on top of a page (added images and text, stamps, revealed OCR text) goes through

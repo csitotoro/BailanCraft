@@ -11262,3 +11262,49 @@ fn a_glyph_that_cannot_be_written_back_does_not_stretch_the_rest() {
     let (joined, ops) = joined_ops(&reopen(&doc));
     assert!(ops.iter().filter(|o| o.is("Tz")).all(|o| (o.num(0).unwrap() - 100.0).abs() < 0.01), "{joined}");
 }
+
+/// BailanCraft: an amount retyped with digits its subset lacks was drawn letter by letter from two
+/// resources of the same face, and read back as a box for each. It stays one line in one font.
+#[test]
+fn a_line_completed_from_another_resource_stays_one_box() {
+    let mut doc = small_letters_page(pdfcraft_fonts::INTER_REGULAR, "Total 1234", None);
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let mut resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
+    let mut fonts = doc.dict(resources.get(b"Font").unwrap()).unwrap();
+    // The same face, as an earlier edit embedded it: with other letters, and these.
+    let glyphs: Vec<_> = "Total 0123456789Qy"
+        .chars()
+        .map(|c| (c.to_string(), pdfcraft_fonts::source_shaping::shape(pdfcraft_fonts::INTER_REGULAR, &c.to_string()).unwrap().glyphs[0].id))
+        .collect();
+    pdfcraft_fonts::embedding::embed_mapping(&mut doc, &mut fonts, pdfcraft_fonts::INTER_REGULAR, "SmallLetters", &glyphs).unwrap();
+    resources.set(b"Font".to_vec(), Object::Dict(fonts));
+    doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(resources))).unwrap();
+    let sized = text::RangeStyle {
+        range: 0..14,
+        family: None,
+        resource: None,
+        size: Some(12.0),
+        color: None,
+        underline: None,
+        char_spacing: None,
+        scale: None,
+    };
+    let style = text::BlockStyle { ranges: vec![sized], ..Default::default() };
+    text::rewrite_block(&mut doc, 0, 0, Some("Total 1298 Qty"), &style).unwrap();
+    let doc = reopen(&doc);
+    let lines = text::text_lines(&doc, 0).unwrap();
+    assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Total 1298 Qty"], "{lines:?}");
+    let contents = streams(&doc, 0).concat();
+    let (mut font, mut fonts, mut before) = ("", std::collections::BTreeSet::new(), ["", ""]);
+    for word in contents.split_whitespace() {
+        match word {
+            "Tf" => font = before[0],
+            _ if word.ends_with("Tj") || word.ends_with("TJ") => {
+                fonts.insert(font);
+            }
+            _ => {}
+        }
+        before = [before[1], word];
+    }
+    assert_eq!(fonts.len(), 1, "drawn in {fonts:?}: {contents}");
+}

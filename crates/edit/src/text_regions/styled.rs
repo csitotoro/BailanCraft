@@ -65,13 +65,8 @@ impl FontResolver<'_> {
         }
         // BailanCraft: the same face installed on this computer (a Thai PDF keeps only a subset
         // of Cordia New, Angsana New, TH Sarabun New…), so the edit keeps the document's look.
-        for face in pdfcraft_fonts::system_faces::matching(&source.base_font) {
-            if let Some(bytes) = pdfcraft_fonts::system_faces::program(face)
-                && pdfcraft_fonts::embedding::covers(&bytes, text)
-            {
-                let key = format!("system {}#{}", face.path.display(), face.index);
-                return self.embed_face(key, &bytes, &face.postscript, "the installed font could not be loaded").map(Some);
-            }
+        if let Some(name) = self.installed_font(source, text)? {
+            return Ok(Some(name));
         }
         let Some(bytes) = self
             .programs
@@ -126,6 +121,45 @@ impl FontResolver<'_> {
         self.fonts.set(name.clone().into_bytes(), Object::Dict(font));
         self.fits.stand_in(&name, LetterSize::of_standard(base));
         name
+    }
+
+    /// BailanCraft: one face of the source's design for all of `text` that isn't Thai, when the
+    /// source's subset lacks some of it: another resource of the page, or the face installed on this
+    /// computer. Letter by letter, "98 Qty" came out of two resources and read back as three boxes.
+    fn whole_face(&mut self, source: &TextLine, text: &str) -> Result<Option<String>, EditError> {
+        let plain: String = text.chars().filter(|c| !c.is_control() && !pdfcraft_fonts::thai_draw::is_thai(*c)).collect();
+        let letters: String = plain.chars().filter(|c| !c.is_whitespace()).collect();
+        if letters.is_empty()
+            || needs_type3(&letters)
+            || pdfcraft_fonts::source_shaping::required(&plain)
+            || self.metrics.get(&source.font).is_none_or(|metrics| source_encodes(metrics, &letters))
+        {
+            return Ok(None);
+        }
+        let key = pdfcraft_fonts::embedding::face_key(&source.base_font);
+        if let Some((name, _)) =
+            self.metrics.iter().find(|(_, metrics)| pdfcraft_fonts::embedding::face_key(&metrics.base_font) == key && source_encodes(metrics, &plain))
+        {
+            return Ok(Some(name.clone()));
+        }
+        // A face registered for this one is taken by `encodable_font`.
+        if !pdfcraft_fonts::embedding::matching_faces(&source.base_font).is_empty() {
+            return Ok(None);
+        }
+        self.installed_font(source, &plain)
+    }
+
+    /// BailanCraft: the source's own face installed on this computer, embedded, when it shows `text`.
+    fn installed_font(&mut self, source: &TextLine, text: &str) -> Result<Option<String>, EditError> {
+        for face in pdfcraft_fonts::system_faces::matching(&source.base_font) {
+            if let Some(bytes) = pdfcraft_fonts::system_faces::program(face)
+                && pdfcraft_fonts::embedding::covers(&bytes, text)
+            {
+                let key = format!("system {}#{}", face.path.display(), face.index);
+                return self.embed_face(key, &bytes, &face.postscript, "the installed font could not be loaded").map(Some);
+            }
+        }
+        Ok(None)
     }
 
     /// BailanCraft: the words of `text` (byte ranges) that go whole into a stand-in: no face of the
@@ -232,8 +266,12 @@ impl CharacterPreparation<'_> {
             let thai_font = thai_font.or(span_font);
             let thai_only = thai_font.is_some() && pdfcraft_fonts::thai_draw::has_thai(draft.get(range.clone()).unwrap_or_default());
             let requested = overrides.get(&index).and_then(|range| range.resource.as_deref()).or(style.resource.as_deref());
-            let replaced =
-                if requested.is_none() { resolver.words_to_replace(source, draft.get(range.clone()).unwrap_or_default())? } else { Vec::new() };
+            let whole = if requested.is_none() { resolver.whole_face(source, draft.get(range.clone()).unwrap_or_default())? } else { None };
+            let replaced = if requested.is_none() && whole.is_none() {
+                resolver.words_to_replace(source, draft.get(range.clone()).unwrap_or_default())?
+            } else {
+                Vec::new()
+            };
             for (offset, ch) in draft.get(range).unwrap_or_default().char_indices() {
                 if ch == '\n' {
                     chars.push((ch, index, source.font.clone()));
@@ -251,7 +289,9 @@ impl CharacterPreparation<'_> {
                     && !pdfcraft_fonts::thai_draw::is_thai(ch)
                     && !is_combining_mark(ch)
                     && resolver.metrics.get(&source.font).is_some_and(|metrics| source_encodes(metrics, &text));
-                let name = if own {
+                let name = if let Some(name) = whole.clone().filter(|_| !pdfcraft_fonts::thai_draw::is_thai(ch)) {
+                    name
+                } else if own {
                     source.font.clone()
                 } else if let Some(name) = thai_font.clone() {
                     name
