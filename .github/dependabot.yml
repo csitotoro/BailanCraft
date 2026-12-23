@@ -1,7 +1,10 @@
 version: 2
 updates:
   # Maintain Rust / Cargo dependencies
+  # BailanCraft: no daily update PRs (0 stops version updates, not security ones). Crates come with
+  # merges from upstream, or a few at a time: some bumps need code changes (hayro-ccitt 0.6).
   - package-ecosystem: "cargo"
+    open-pull-requests-limit: 0
     directories:
       - "/"
       - "/crates/filters/fuzz"
