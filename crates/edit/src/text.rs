@@ -25,7 +25,7 @@ mod regions;
 #[path = "text_session.rs"]
 mod session;
 pub use fallback::strip_subset_tag;
-use regions::{alignment_frame, group_blocks, is_centred, rewrite_styled_block};
+use regions::{Styled, alignment_frame, group_blocks, is_centred, rewrite_styled_block};
 pub use session::TextSession;
 
 mod blocks;
@@ -34,6 +34,7 @@ mod fallback;
 mod interp;
 mod lines;
 mod rewrite;
+mod upright;
 
 use blocks::paragraph_separator;
 #[cfg(test)]
@@ -43,7 +44,7 @@ pub use blocks::{
     replace_block, text_blocks,
 };
 use editor::layout_draft;
-pub use editor::{TextEditLayout, TextEditorFont, register_text_font, text_edit_layout, text_editor_fonts};
+pub use editor::{TextEditLayout, TextEditorFont, register_text_font, text_edit_layout, text_editor_fonts, text_letter_sizes};
 #[cfg(test)]
 pub(crate) use fallback::SOURCE_SPACE_CALLS;
 use fallback::{
@@ -62,6 +63,7 @@ use rewrite::{coincident_ops, rewrite_block_from};
 #[cfg(test)]
 pub(crate) use rewrite::{replace_line_with_limit, rewrite_block_with_limit};
 pub(crate) use rewrite::{reveal_ops, selectable_blocks, translate_blocks};
+pub use upright::upright_paragraph;
 
 /// One line of existing text.
 #[derive(Clone, Debug, PartialEq)]

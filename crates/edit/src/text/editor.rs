@@ -3,6 +3,7 @@ use super::fallback::MAX_TYPE3_GLYPHS;
 use super::lines::{page_dict, text_lines};
 use super::rewrite::rewrite_block_from;
 use super::{DecodeBudget, Document, EditError, Metrics, Object, TextLine, TextSession};
+use pdfcraft_fonts::letter_size::LetterSize;
 
 /// An embedded sfnt source face, read only for the inline editor. Bytes stay in memory and
 /// are never installed, copied into assets, or used as a font for another document.
@@ -54,6 +55,22 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
         }
     }
     Ok(result)
+}
+
+/// BailanCraft: how large the letters of each of the page's fonts are, by resource name, with its
+/// `/BaseFont`: the inline editor draws what a font lacks as tall as the rewrite will.
+pub fn text_letter_sizes(doc: &Document, page: usize) -> Result<Vec<(String, String, LetterSize)>, EditError> {
+    let p = page_dict(doc, page)?;
+    let resources = p.dict.get(b"Resources").and_then(|o| doc.dict(o)).unwrap_or_default();
+    let fonts = resources.get(b"Font").and_then(|o| doc.dict(o)).unwrap_or_default();
+    let mut decode = DecodeBudget::new(64 << 20, 0);
+    let mut sizes = Vec::new();
+    for (name, font) in fonts.iter().take(128) {
+        let Some(font) = doc.dict(font) else { continue };
+        let face = Metrics::from_dict(doc, &font).base_font;
+        sizes.push((String::from_utf8_lossy(name).into_owned(), face, LetterSize::of_document_font_within(doc, &font, &mut decode)));
+    }
+    Ok(sizes)
 }
 
 /// Load an explicit full face into this page's resources. Nothing on the page is replaced;

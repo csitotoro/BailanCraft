@@ -1,4 +1,5 @@
 use super::{Arc, BTreeMap, Color32, FontFamily, FontId, LineEditor, Rect};
+use pdfcraft_fonts::letter_size::LetterSize;
 
 /// The look shown for a paragraph: the family and weight guessed from its PDF font name.
 pub(super) fn source_look(base_font: &str, size: f64, color: [f64; 3], detected_bold: bool, detected_italic: bool) -> pdfcraft_engine::AddedText {
@@ -113,9 +114,38 @@ pub(crate) fn editor_fill(text: Color32) -> Color32 {
     if contrast(text, Color32::WHITE) >= contrast(text, DARK_EDITOR_FILL) { Color32::WHITE } else { DARK_EDITOR_FILL }
 }
 
+/// BailanCraft: `stack` with its Latin and Thai interface faces drawing letters as tall as a source
+/// font's are (`letters`), as the rewrite sizes its stand-ins. At the source's point size, what TH
+/// Sarabun's subset lacks was typed half as large again as the letters around it.
+fn fitted_stack(definitions: &mut egui::FontDefinitions, prefix: &str, letters: LetterSize, stack: Vec<String>) -> Vec<String> {
+    let latin = letters.fit(LetterSize::of_program(pdfcraft_fonts::INTER_REGULAR));
+    let thai = pdfcraft_fonts::thai_draw::static_thai_face().map_or(1.0, |face| letters.fit(LetterSize::of_program(face)));
+    let thai_faces: Vec<String> = pdfcraft_fonts::ui_thai_fonts().iter().map(|face| face.name()).collect();
+    stack
+        .into_iter()
+        .map(|name| {
+            let fit = if name.starts_with("Inter") {
+                latin
+            } else if thai_faces.contains(&name) {
+                thai
+            } else {
+                1.0
+            };
+            let Some(data) = definitions.font_data.get(&name).filter(|_| fit != 1.0) else { return name };
+            // The bytes are the interface's own static ones: this copies none.
+            let mut data = egui::FontData::clone(data);
+            data.tweak.scale *= fit as f32;
+            let fitted = format!("{prefix}-{name}");
+            definitions.font_data.insert(fitted.clone(), Arc::new(data));
+            fitted
+        })
+        .collect()
+}
+
 /// One TextEdit lays out all source runs; its caret and selection span the whole region.
 pub(crate) fn install_source_fonts(ctx: &egui::Context, doc: &pdfcraft_engine::Document, page: usize) -> BTreeMap<String, String> {
     let programs = doc.text_editor_fonts(page);
+    let letters = doc.text_letter_sizes(page);
     let mut definitions = ctx.fonts(|f| f.definitions().clone());
     // Only the current editor's document fonts live in the atlas. Never accumulate the
     // programs of previously opened files or add them to the interface's default families.
@@ -141,15 +171,44 @@ pub(crate) fn install_source_fonts(ctx: &egui::Context, doc: &pdfcraft_engine::D
                 })
                 .filter_map(|p| families.get(&p.resource).cloned()),
         );
-        if let Some(fallback) = definitions.families.get(&FontFamily::Proportional) {
-            stack.extend(fallback.iter().cloned());
+        // BailanCraft: then the same face installed on this computer, which the rewrite takes too.
+        if let Some(installed) = installed_source_face(&mut definitions, &program.face) {
+            stack.push(installed);
         }
+        let fallback = definitions.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+        let size = letters.iter().find(|(resource, ..)| *resource == program.resource).map(|(.., size)| *size).unwrap_or_default();
+        stack.extend(fitted_stack(&mut definitions, name, size, fallback));
         definitions.families.insert(FontFamily::Name(name.clone().into()), stack);
+    }
+    // BailanCraft: a Thai font whose program can't be shown (PDFium's subsets, CFF) is stood in for
+    // by the interface's faces: at its size, not at its point size.
+    for (index, (resource, face, size)) in letters.iter().enumerate() {
+        if size.thai.is_none() || families.contains_key(resource) {
+            continue;
+        }
+        let name = format!("pdf-source-thai-{index}");
+        let family = if source_look(face, 0.0, [0.0; 3], false, false).bold { FontFamily::Name("semibold".into()) } else { FontFamily::Proportional };
+        let stack = definitions.families.get(&family).cloned().unwrap_or_default();
+        let stack = fitted_stack(&mut definitions, &name, *size, stack);
+        definitions.families.insert(FontFamily::Name(name.clone().into()), stack);
+        families.insert(resource.clone(), name);
     }
     if !families.is_empty() {
         ctx.set_fonts(definitions);
     }
     families
+}
+
+/// BailanCraft: the installed face named `face` in `definitions`, for as long as the document's
+/// fonts are there.
+fn installed_source_face(definitions: &mut egui::FontDefinitions, face: &str) -> Option<String> {
+    let key = pdfcraft_fonts::embedding::face_key(face);
+    let name = format!("pdf-source-installed-{key}");
+    if !definitions.font_data.contains_key(&name) {
+        let program = pdfcraft_fonts::system_faces::matching(face).into_iter().find_map(pdfcraft_fonts::system_faces::program)?;
+        definitions.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(program.to_vec())));
+    }
+    Some(name)
 }
 
 pub(super) fn editor_job(ui: &egui::Ui, ed: &LineEditor, text: &str, scale: f32, width: f32) -> egui::text::LayoutJob {
@@ -201,7 +260,12 @@ pub(super) fn editor_job(ui: &egui::Ui, ed: &LineEditor, text: &str, scale: f32,
             }
             let native_width = ui.fonts_mut(|f| f.layout_no_wrap(line.text.clone(), font.clone(), Color32::BLACK).size().x);
             let target_width = ((line.rect[2] - line.rect[0]) * look.size / line.size.max(0.01)) as f32 * scale;
-            let spacing = if original_face { (target_width - native_width) / line.text.chars().count().saturating_sub(1).max(1) as f32 } else { 0.0 };
+            // BailanCraft: a run of marks alone has no width to hold what is typed after it to.
+            let spacing = if original_face && target_width > 0.0 {
+                (target_width - native_width) / line.text.chars().count().saturating_sub(1).max(1) as f32
+            } else {
+                0.0
+            };
             job.append(
                 text.get(range).unwrap_or_default(),
                 0.0,

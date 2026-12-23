@@ -86,7 +86,10 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
 - Thai OCR goes through Tesseract (`tha` allow-listed); `engine::ocr::recognizers` sends Thai
   to Tesseract whatever engine is chosen, since the ocrs models are Latin-only. The installer
   bundles Tesseract in `<app dir>/tesseract/` (`ocr::tesseract::bundled`, searched before PATH,
-  with its own TESSDATA_PREFIX).
+  with its own TESSDATA_PREFIX). A Thai page is read twice at once, with `tha` and `tha+eng`, and
+  `tesseract::surer_words` takes Latin words and numbers from the second where it was surer. OCR
+  reads in the interface's language until somebody picks one (`OcrDraft::follow_interface`,
+  `language_chosen`); that includes the reading Edit starts by itself on a scan.
 - Form field values and text box / Fill & Sign text draw Thai through `pdfcraft_fonts::thai_draw`
   (shaped clusters in Type 3 fonts `BCTh0…`; builders record lines under `PCThaiLines`, and
   whoever stores the stream calls `thai_draw::materialize`). Headers/footers (`BCThHF…`),
@@ -113,6 +116,21 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   (`lookup::typewriter`; the listed intent is normalised), so its text is Fill & Sign text and
   takes the Fill & Sign font list; typewriter text sized to its lines grows along a longer line
   instead of wrapping (`modify::sized_to_its_lines`).
+- Point size isn't letter size: TH Sarabun, Angsana New and Cordia New draw letters about two thirds
+  as tall as Helvetica or Noto Sans Thai do. When Edit text has to use another face, its size is
+  multiplied by `fonts::letter_size` (`LetterSize::fit`, compared letter by letter; differences
+  under 6 % are left) unless the user picked a size. The font's own installed face comes first,
+  for Latin-only lines too (`rewrite::installed_face_completes`; off in `pdfcraft-edit` tests unless
+  `INSTALLED_FACES` is set, since results would depend on the computer). A word with a letter the
+  subset lacks goes to the stand-in whole (`words_to_replace`). The inline editor shows the same
+  sizes while typing: `edit_text_ui/layout.rs` puts the installed face, then the interface's Latin
+  and Thai faces scaled by that fit (`fitted_stack`), behind each source font.
+- Anything put on top of a page (added images and text, stamps, revealed OCR text) goes through
+  `place::place_tagged`. Content with a stray `Q`, or a string/array/dictionary left open at its end,
+  is made safe first (`place::settle`, leaving its bytes alone where it can); it popped the q/Q wrapper and the addition was clipped away,
+  shrunk or swallowed. An added image lands in the middle of the page, or of the part in view when
+  that is off screen (`DocView::middle_in_view`). Try pages with `../BailanCraft-test/img2026/gen.pl`
+  and fonts with `../BailanCraft-test/size2026`.
 - Word PDFs: `/ToUnicode` maps the NIKHAHIT of ำ to a space (`restore_blank_glyphs`), lines sit in
   one-line clips (`place::clipped_out` draws the rewrite on top), shifted marks use U+F700–F71A
   (`fonts::thai_text`).
@@ -124,6 +142,14 @@ upstream tracker, `plan/` files, parity bookkeeping, CI policy) do not.
   split from digits/Latin of the same font (`styled::one_segment`) so those keep the page's
   glyphs. Whitespace-only runs between objects are left in place on a rewrite, so copying an
   edited row can give two spaces where a shaped run starts with one.
+- Scans (OCR text, `3 Tr`): a page with Thai is written in `PCOcr…`, a Type 3 font without glyphs,
+  and copiers write pages sideways with `/Rotate`. `crates/edit/src/text/upright.rs` prepares both
+  for the styled rewrite: the page is turned until the paragraph is upright (`Turn`, also for real
+  turned Thai) and glyphless runs become Helvetica/the Thai face, sized to the scanned words
+  (`stand_in`). The inline editor shows the same thing (`upright_paragraph`); its scale is the
+  page's (`pixels_per_point`), never a paragraph box's. A build in `target/` has no Tesseract or
+  OCR models beside it: to try Edit on a scan, copy the installed `Program Files/BailanCraft`
+  elsewhere and swap the new exe in.
 - Some UI strings have no Thai translation yet (e.g. the update dialog).
 
 ## Printing on Windows

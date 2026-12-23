@@ -125,6 +125,11 @@ impl Document {
         self.editor.as_ref().and_then(|e| pdfcraft_edit::text::text_editor_fonts(&e.cos, page).ok()).unwrap_or_default()
     }
 
+    /// BailanCraft: how large the letters of each of the page's fonts are (resource, `/BaseFont`, size).
+    pub fn text_letter_sizes(&self, page: usize) -> Vec<(String, String, pdfcraft_fonts::letter_size::LetterSize)> {
+        self.editor.as_ref().and_then(|e| pdfcraft_edit::text::text_letter_sizes(&e.cos, page).ok()).unwrap_or_default()
+    }
+
     /// Preparing the background never changes working bytes, dirty state or undo history.
     pub fn text_edit_preview(&self, page: usize, block: usize) -> Result<TextEditPreview, String> {
         guard(|| {

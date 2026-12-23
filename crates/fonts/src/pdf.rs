@@ -92,7 +92,12 @@ fn legacy_indic_font(base_font: &str) -> bool {
 /// A source PDF's sfnt program for an in-memory editor. Never a bundled font or an export
 /// fallback. Type 1/Type 3 programs cannot be consumed by an sfnt text renderer.
 pub fn embedded_sfnt(doc: &Document, font: &Dict) -> Option<Vec<u8>> {
-    embedded_sfnt_within(doc, font, &mut DecodeBudget::new(2 * MAX_SFNT, 0))
+    embedded_sfnt_within(doc, font, &mut one_program())
+}
+
+/// What reading one font's program may decode.
+pub(crate) fn one_program() -> DecodeBudget {
+    DecodeBudget::new(2 * MAX_SFNT, 0)
 }
 
 /// The largest embedded sfnt program read for the editor.
@@ -909,7 +914,7 @@ impl Metrics {
         out
     }
 
-    fn cid(&self, code: u32) -> u32 {
+    pub(crate) fn cid(&self, code: u32) -> u32 {
         if self.cid_map.is_empty() {
             return code;
         }

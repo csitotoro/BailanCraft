@@ -24,6 +24,8 @@ mod std14_metrics;
 pub mod thai_draw;
 // BailanCraft: Thai as older Thai fonts and Word write it (private-use forms, split SARA AM).
 pub mod thai_text;
+// BailanCraft: how tall a face draws its letters, for a stand-in as large as the text it replaces.
+pub mod letter_size;
 // BailanCraft: faces installed on this computer, for editing PDFs written in them.
 pub mod system_faces;
 pub use craft::{

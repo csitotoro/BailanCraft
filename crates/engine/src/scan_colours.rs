@@ -73,6 +73,11 @@ pub(crate) fn sample(cos: &pdfcraft_cos::Document, info: &PageInfo, page: usize,
     let paper = paper.get(paper.len() / 2).copied().unwrap_or([1.0; 3]);
     // The ink is the average of the word's darkest pixels; a box without any is printed in black.
     let darkest = ink.get(..ink.len().div_ceil(8)).unwrap_or_default();
+    // BailanCraft: thin strokes fill less than that of their box, and the blurred edges around
+    // them washed the new text out. Only what is nearly as dark as the strokes' cores counts.
+    let core = ink.get(ink.len() / 100).map_or(0.0, luma);
+    let reach = core + (luma(&paper) - core).max(0.0) * 0.25;
+    let darkest = darkest.get(..darkest.partition_point(|c| luma(c) <= reach)).unwrap_or_default();
     let ink = if darkest.is_empty() {
         [0.0; 3]
     } else {

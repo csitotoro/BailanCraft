@@ -13,4 +13,4 @@ mod grouping;
 mod styled;
 
 pub(super) use grouping::{alignment_frame, group_blocks, group_reading_blocks, is_centred};
-pub(super) use styled::rewrite_styled_block;
+pub(super) use styled::{Styled, rewrite_styled_block};

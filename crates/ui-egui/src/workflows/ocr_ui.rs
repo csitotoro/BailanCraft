@@ -29,6 +29,8 @@ pub struct OcrDraft {
     pub from: usize,
     pub to: usize,
     pub language: String,
+    /// BailanCraft: whether the language was picked, not left as it came ([`OcrDraft::follow_interface`]).
+    pub language_chosen: bool,
     /// "Downsample to" resolution.
     pub dpi: u32,
     /// Also recognize pages that already have text (pictures on them; their text isn't added again).
@@ -62,6 +64,7 @@ impl Default for OcrDraft {
             from: 1,
             to: 1,
             language: "en".into(),
+            language_chosen: false,
             dpi: 300,
             text_pages: false,
             engine: EngineChoice::default(),
@@ -80,6 +83,14 @@ impl Default for OcrDraft {
 }
 
 impl OcrDraft {
+    /// BailanCraft: until a language is picked, pages are read in the interface's: a Thai page read as
+    /// English, the upstream default, opened for editing as Latin letters.
+    pub(crate) fn follow_interface(&mut self) {
+        if !self.language_chosen {
+            self.language = if crate::i18n::current().code() == "th" { "th" } else { "en" }.into();
+        }
+    }
+
     /// The recognition settings these choices make.
     pub fn settings(&self) -> OcrSettings {
         OcrSettings {
@@ -104,6 +115,8 @@ impl OcrDraft {
     pub fn apply_pref(&mut self, v: &serde_json::Value) {
         if let Some(l) = v["language"].as_str().filter(|l| LANGUAGES.iter().any(|x| x.0 == *l)) {
             self.language = l.to_string();
+            // Saved before this was: only English can be a language nobody picked.
+            self.language_chosen = v["language_chosen"].as_bool().unwrap_or(l != "en");
         }
         if let Some(e) = v["engine"].as_str() {
             self.engine = EngineChoice::parse(e);
@@ -146,6 +159,7 @@ impl OcrDraft {
     pub fn to_pref(&self) -> serde_json::Value {
         serde_json::json!({
             "language": self.language,
+            "language_chosen": self.language_chosen,
             "engine": self.engine.name(),
             "strategy": match self.strategy {
                 MergeStrategy::PrimaryOnly => "primary",
@@ -229,6 +243,7 @@ pub(crate) fn keep_asking_while_probing(ctx: &egui::Context) {
 pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (bool, bool) {
     let pages = app.active_ids().and_then(|(_, id)| app.session.get(id)).map_or(1, |d| d.info.pages.len().max(1));
     let d = &mut app.ocr_draft;
+    d.follow_interface();
     d.to = d.to.clamp(1, pages);
     d.from = d.from.clamp(1, d.to);
     ui.label(egui::RichText::new(tl!("Recognize Text")).font(theme::semibold(18.0)));
@@ -258,7 +273,7 @@ pub(crate) fn body(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &Tokens) -> (boo
             let name = LANGUAGES.iter().find(|l| l.0 == d.language).map_or("English", |l| l.1);
             craft_ui::ComboBox::from_id_salt("ocr-language").selected_text(tl!(name)).width(220.0).show_ui(ui, |ui| {
                 for (code, name) in LANGUAGES {
-                    ui.selectable_value(&mut d.language, (*code).to_string(), tl!(*name));
+                    d.language_chosen |= ui.selectable_value(&mut d.language, (*code).to_string(), tl!(*name)).clicked();
                 }
             });
             ui.end_row();
@@ -411,7 +426,18 @@ impl PdfCraftApp {
     pub(crate) fn auto_ocr_scanned_page(&mut self) {
         let Some(scan) = self.scan_to_read() else { return };
         // the engine this run will use, not always the built-in one
+        self.ocr_draft.follow_interface();
         let mut settings = self.ocr_draft.settings();
+        // BailanCraft: Thai is read by Tesseract alone. While it is being looked for, wait; without it,
+        // a page whose language nobody picked is read as before.
+        if settings.language == "th" && pdfcraft_engine::ocr::engine_unavailable_reason(pdfcraft_engine::ocr::EngineChoice::Tesseract).is_some() {
+            if pdfcraft_engine::ocr::engine_probe_running() {
+                return;
+            }
+            if !self.ocr_draft.language_chosen {
+                settings.language = "en".into();
+            }
+        }
         if pdfcraft_engine::ocr::engine_unavailable_reason(settings.engine).is_some() {
             self.views[scan.view].auto_ocr_skipped.insert(scan.page, scan.generation);
             return;
@@ -1179,6 +1205,30 @@ mod tests {
         e.output_folder = Some("kept".into());
         e.apply_pref(&serde_json::json!({ "output_folder": "" }));
         assert_eq!(e.output_folder.as_deref(), Some("kept"), "an empty value is not a folder");
+    }
+
+    /// BailanCraft: until somebody picks a language, pages are read in the interface's. Every
+    /// setting saved so far says "en", which nobody may have picked; a picked one stands.
+    #[test]
+    fn the_reading_language_follows_the_interface_until_picked() {
+        let before = crate::i18n::current();
+        let saved = |v: serde_json::Value| {
+            let mut d = OcrDraft::default();
+            d.apply_pref(&v);
+            d.follow_interface();
+            d.language
+        };
+        crate::i18n::set_current(crate::i18n::Lang::from_code("th").unwrap());
+        let thai = [
+            saved(serde_json::json!({})),
+            saved(serde_json::json!({ "language": "en" })),
+            saved(serde_json::json!({ "language": "en", "language_chosen": true })),
+        ];
+        crate::i18n::set_current(crate::i18n::Lang::from_code("en").unwrap());
+        let english = [saved(serde_json::json!({})), saved(serde_json::json!({ "language": "th" }))];
+        crate::i18n::set_current(before);
+        assert_eq!(thai, ["th", "th", "en"]);
+        assert_eq!(english, ["en", "th"], "Thai was always picked");
     }
 
     /// "Automatic" saved without a strategy reads the way Automatic reads by default (the

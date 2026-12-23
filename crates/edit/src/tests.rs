@@ -7898,17 +7898,50 @@ fn new_marks_close_wrapper_after_an_unterminated_comment() {
 fn new_marks_wrap_unbalanced_graphics_state_whole_without_changing_it() {
     // Content that can't be isolated precisely is wrapped whole, as before #3084, instead of
     // refusing: redaction stamps its boxes after removing the text, so it can't back out.
-    for (data, probe_clean) in [("q 50 Tz", true), ("50 Tz q", true), ("q q Q", true), ("Q 50 Tz", false), ("q Q Q 50 Tz", false)] {
+    // BailanCraft: a stray `Q`, which readers ignore, popped the wrapper itself. A spare `q` answers
+    // one before the page sets anything; a later one would undo what was set, so it is taken out.
+    for (data, spare, kept) in [
+        ("q 50 Tz", "", "q 50 Tz"),
+        ("50 Tz q", "", "50 Tz q"),
+        ("q q Q", "", "q q Q"),
+        ("Q 50 Tz", "q\n", "Q 50 Tz"),
+        ("q Q Q Q 50 Tz", "q\nq\n", "q Q Q Q 50 Tz"),
+        ("Q 50 Tz Q 5 Tc", "q\n", "Q 50 Tz  5 Tc"),
+    ] {
         let mut doc = isolation_fixture(&[("Wrap", data)]);
         let page = page_list(&doc).remove(0);
         place_tagged(&mut doc, &page, "Probe", b"q /PCProbe Do Q".to_vec(), false).unwrap();
         let after = streams(&doc, 0);
         assert_eq!(after.len(), 4, "{data}: {after:?}");
-        assert_eq!((after[0].as_str(), after[1].as_str()), ("q %PdfCraft\n", data), "{data}");
-        // A `q` the content leaves open is closed after it, so the mark starts clean. A stray
-        // `Q` pops the wrapper itself: nothing placed after it can undo that.
+        assert_eq!((after[0].as_str(), after[1].as_str()), (format!("{spare}q %PdfCraft\n").as_str(), kept), "{data}");
+        // A `q` the content leaves open is closed after it, so the mark starts clean.
         let probe = probe_states_lenient(&doc);
-        assert_eq!(probe.last().unwrap().is_empty(), probe_clean, "{data}: {after:?}");
+        assert!(probe.last().unwrap().is_empty(), "{data}: {after:?}");
+    }
+}
+
+/// BailanCraft: an image added to a page whose content is damaged at its end, or closes more
+/// states than it opened, is drawn in the page's own space. It was swallowed by an unclosed
+/// string, or came out clipped away or tiny.
+#[test]
+fn an_added_item_shows_on_a_page_with_damaged_content() {
+    for data in [
+        "Q q 0.1 0 0 0.1 0 0 cm 0 0 9 9 re W n q",
+        "q Q Q 0.1 0 0 0.1 0 0 cm q",
+        "Q 0.5 0 0 0.5 0 0 cm Q 0 0 9 9 re W n q",
+        "q 0.1 0 0 0.1 0 0 cm ))) 0 0 9 9 re W n",
+        "q 50 Tz (never closed",
+        "50 Tz [ 1 2",
+        "50 Tz << /A ",
+        "50 Tz <41",
+    ] {
+        let mut doc = isolation_fixture(&[("", data)]);
+        let page = page_list(&doc).remove(0);
+        place_tagged(&mut doc, &page, "Probe", b"q /PCProbe Do Q".to_vec(), false).unwrap();
+        let probe = probe_states_lenient(&reopen(&doc));
+        assert_eq!(probe.len(), 1, "{data}: read as part of the page's content: {:?}", streams(&doc, 0));
+        assert!(probe[0].is_empty(), "{data}: {probe:?}");
+        assert!(!data.starts_with("50 Tz") || streams(&doc, 0)[1] == "50 Tz", "{data}: the token left open is gone");
     }
 }
 
@@ -11137,4 +11170,95 @@ fn copying_a_rewritten_thai_row_gives_one_space_between_words() {
     let mut renderer = pdfcraft_render::PageRenderer::new(Arc::new(bytes), pdfcraft_render::RenderConfig::default());
     let text = renderer.filtered_text(0, pdfcraft_render::text::TextFilter::default()).unwrap().plain_text();
     assert!(!text.contains("  "), "{text:?}");
+}
+
+/// BailanCraft: a page showing `text` in a subset (its own characters only) of `program`, whose
+/// letters are made two thirds as tall for their size, as TH Sarabun's and Angsana New's are.
+/// `whole` is one glyph standing for several characters, as SARA AM is in some writers' subsets.
+fn small_letters_page(program: &[u8], text: &str, whole: Option<(&str, char)>) -> Document {
+    let mut program = program.to_vec();
+    let tables = usize::from(u16::from_be_bytes([program[4], program[5]]));
+    let head = (0..tables).map(|i| 12 + i * 16).find(|at| &program[*at..*at + 4] == b"head").unwrap();
+    let head = u32::from_be_bytes(program[head + 8..head + 12].try_into().unwrap()) as usize;
+    let em = u16::from_be_bytes([program[head + 18], program[head + 19]]) / 2 * 3;
+    program[head + 18..head + 20].copy_from_slice(&em.to_be_bytes());
+    let glyph = |c: char| pdfcraft_fonts::source_shaping::shape(&program, c.encode_utf8(&mut [0; 4])).unwrap().glyphs[0].id;
+    let mut glyphs: Vec<(String, _)> = Vec::new();
+    for c in text.chars() {
+        if !glyphs.iter().any(|(shown, _)| shown.chars().eq([c])) {
+            glyphs.push((c.to_string(), glyph(c)));
+        }
+    }
+    let mut codes: Vec<usize> = text.chars().map(|c| glyphs.iter().position(|(shown, _)| shown.chars().eq([c])).unwrap() + 1).collect();
+    if let Some((shown, drawn)) = whole {
+        glyphs.push((shown.to_owned(), glyph(drawn)));
+        codes.insert(0, glyphs.len());
+    }
+    let mut doc = text_page("BT ET");
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let mut resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
+    let mut fonts = Dict::new();
+    let name = pdfcraft_fonts::embedding::embed_mapping(&mut doc, &mut fonts, &program, "SmallLetters", &glyphs).unwrap();
+    let mut font = doc.dict(fonts.get(name.as_bytes()).unwrap()).unwrap();
+    font.set(b"BaseFont".to_vec(), Object::name("ABCDEF+SmallLetters"));
+    let mut fonts = Dict::new();
+    fonts.set(b"Small".to_vec(), Object::Dict(font));
+    resources.set(b"Font".to_vec(), Object::Dict(fonts));
+    doc.update_dict(page.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(resources))).unwrap();
+    let shown: String = codes.iter().map(|code| format!("{code:04X}")).collect();
+    let contents = page.dict.get(b"Contents").and_then(Object::as_ref).unwrap();
+    doc.set(contents, Object::Stream(Stream::flate(Dict::new(), format!("BT /Small 12 Tf 72 700 Td <{shown}> Tj ET").as_bytes())));
+    reopen(&doc)
+}
+
+/// BailanCraft: an amount in TH Sarabun retyped with digits its subset lacks came out in Helvetica
+/// at the same point size, half as large again. The stand-in's letters are as tall as the page's.
+#[test]
+fn a_stand_in_font_keeps_the_letters_as_tall_as_they_were() {
+    let page = || small_letters_page(pdfcraft_fonts::INTER_REGULAR, "Total 1234", None);
+    for paragraph in [true, false] {
+        let mut doc = page();
+        assert_eq!(text::text_lines(&doc, 0).unwrap()[0].size, 12.0);
+        if paragraph {
+            text::replace_block(&mut doc, 0, 0, "Total 98760").unwrap();
+        } else {
+            text::replace_line(&mut doc, 0, 0, "Total 98760").unwrap();
+        }
+        let lines = text::text_lines(&reopen(&doc), 0).unwrap();
+        assert_eq!((lines.len(), lines[0].text.as_str(), lines[0].base_font.as_str()), (1, "Total 98760", "Helvetica"));
+        assert!((lines[0].size - 8.1).abs() < 0.2, "paragraph {paragraph}: {}", lines[0].size);
+    }
+    // A size the user picks is that size.
+    let mut doc = page();
+    text::rewrite_block(&mut doc, 0, 0, Some("Total 98760"), &text::BlockStyle { size: Some(14.0), ..Default::default() }).unwrap();
+    assert!((text::text_lines(&doc, 0).unwrap()[0].size - 14.0).abs() < 0.01);
+}
+
+/// BailanCraft: the same for Thai, which goes to the bundled Thai face, next to words that stay in
+/// the page's font. A word with a letter the subset lacks goes there whole: "Quantity" was drawn
+/// half in one typeface and half in the other.
+#[test]
+fn thai_in_a_stand_in_face_is_as_tall_and_words_stay_whole() {
+    let Some(thai) = pdfcraft_fonts::thai_draw::static_thai_face() else { return };
+    let mut doc = small_letters_page(thai, "ยอด 12 total", None);
+    text::replace_block(&mut doc, 0, 0, "ยอดรวม 12 tolan").unwrap();
+    let doc = reopen(&doc);
+    assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].editor_text, "ยอดรวม 12 tolan");
+    let lines = text::text_lines(&doc, 0).unwrap();
+    let run = |part: &str| lines.iter().find(|l| l.text.contains(part)).unwrap_or_else(|| panic!("{part} is split: {lines:?}"));
+    assert!((run("ยอดรวม").size - 8.0).abs() < 0.1, "{lines:?}");
+    assert_eq!((run("12").size, run("12").font.as_str()), (12.0, "Small"));
+    assert!((run("tolan").size - 8.0).abs() < 0.1, "{lines:?}");
+}
+
+/// BailanCraft: a line with a glyph the font can't write back by its text (SARA AM as one glyph
+/// for two characters) was measured without it, and its other words were stretched to make up.
+#[test]
+fn a_glyph_that_cannot_be_written_back_does_not_stretch_the_rest() {
+    let Some(thai) = pdfcraft_fonts::thai_draw::static_thai_face() else { return };
+    let mut doc = small_letters_page(thai, " 12 Total", Some(("น้ำ", 'ฒ')));
+    let draft = text::text_blocks(&doc, 0).unwrap()[0].editor_text.replace("12", "21");
+    text::replace_block(&mut doc, 0, 0, &draft).unwrap();
+    let (joined, ops) = joined_ops(&reopen(&doc));
+    assert!(ops.iter().filter(|o| o.is("Tz")).all(|o| (o.num(0).unwrap() - 100.0).abs() < 0.01), "{joined}");
 }

@@ -104,6 +104,9 @@ pub(crate) fn add_page_resources(
 
 pub(crate) const WRAP_OPEN: &[u8] = b"q %PdfCraft\n";
 
+/// BailanCraft: before [`WRAP_OPEN`], once for each `Q` of the page that has nothing to restore.
+const SPARE_OPEN: &[u8] = b"q\n";
+
 /// Starts with an end of line, so a comment left open at the end of the content before it
 /// can't swallow the `Q`. Older files have the close without it.
 pub(crate) const WRAP_CLOSE: &[u8] = b"\nQ %PdfCraft\n";
@@ -129,6 +132,15 @@ pub(crate) fn is_wrap_close(bytes: &[u8]) -> bool {
     }
 }
 
+/// BailanCraft: whether `bytes` are a wrapper's open, after any spare `q` ([`settle`]).
+pub(crate) fn is_wrap_open(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while let Some(shorter) = rest.strip_prefix(SPARE_OPEN) {
+        rest = shorter;
+    }
+    rest == WRAP_OPEN
+}
+
 /// A `Wrap`-tagged stream's role from its exact bytes: `Some(true)` for an open, `Some(false)`
 /// for a close.
 pub(crate) fn wrapper_role(doc: &Document, o: &Object) -> Option<bool> {
@@ -138,7 +150,7 @@ pub(crate) fn wrapper_role(doc: &Document, o: &Object) -> Option<bool> {
     let Object::Stream(stream) = &*doc.resolve(o) else { return None };
     // Wrappers are a few bytes; one that decodes to more isn't PdfCraft's.
     let bytes = stream.decoded_within(64 * 1024).ok()?;
-    if bytes == WRAP_OPEN { Some(true) } else { is_wrap_close(&bytes).then_some(false) }
+    if is_wrap_open(&bytes) { Some(true) } else { is_wrap_close(&bytes).then_some(false) }
 }
 
 #[cfg(test)]
@@ -268,7 +280,7 @@ pub(crate) fn isolation(doc: &Document, list: &[Object]) -> Isolation {
                     let wrap = |i: usize| list.get(i).is_some_and(|o| stream_tag(doc, o).as_deref() == Some("Wrap"));
                     if wrap(open)
                         && wrap(first)
-                        && data.get(open).is_some_and(|d| d == WRAP_OPEN)
+                        && data.get(open).is_some_and(|d| is_wrap_open(d))
                         && data.get(first).is_some_and(|d| is_wrap_close(d))
                     {
                         wrappers.push((open, first));
@@ -289,6 +301,74 @@ pub(crate) fn isolation(doc: &Document, list: &[Object]) -> Isolation {
     }
     let comment_open = edges.last().is_some_and(|edge| edge.1);
     Isolation::Clean { suffix: (dirty || comment_open || marked != 0).then_some(split), wrappers, marked }
+}
+
+/// What a wrapper around content [`isolation`] can't vouch for needs.
+struct Settled {
+    list: Vec<Object>,
+    /// `q` the content leaves open.
+    open: usize,
+    /// `q` its own stray `Q` will use up.
+    spare: usize,
+}
+
+/// BailanCraft: content that [`isolation`] can't vouch for, made safe to wrap. A `Q` with nothing
+/// saved does nothing in a reader, but inside a wrapper it popped the wrapper's own `q`, and an
+/// image or text put on top was drawn in whatever the page left behind (scaled to a speck, clipped
+/// away). While the page has set nothing yet, a spare `q` before the wrapper's answers it and the
+/// content stays byte for byte; after that it is taken out, or it would undo what the page set. A
+/// string, array or dictionary never closed at the end, which swallowed everything put after it,
+/// is taken out too; it draws nothing. `None` when the content can't be read at all.
+fn settle(doc: &mut Document, list: &[Object]) -> Option<Settled> {
+    if list.len() > ISOLATION_MAX_STREAMS {
+        return None;
+    }
+    let mut remaining = ISOLATION_MAX_BYTES;
+    let mut streams = Vec::with_capacity(list.len());
+    for object in list {
+        let resolved = doc.resolve(object);
+        let Object::Stream(stream) = &*resolved else { return None };
+        let bytes = stream.decoded_within(remaining).ok()?;
+        remaining = remaining.checked_sub(bytes.len().saturating_add(1))?;
+        streams.push((object.clone(), bytes));
+    }
+    let pieces = pdfcraft_content::Pieces::join(&streams.iter().map(|(_, d)| d.as_slice()).collect::<Vec<_>>());
+    let ops = pieces.parse().ops;
+    if ops.len() > ISOLATION_MAX_OPS {
+        return None;
+    }
+    let (mut open, mut spare, mut untouched) = (0usize, 0usize, true);
+    let mut edits = Vec::new();
+    for op in &ops {
+        if op.is("q") {
+            open = open.saturating_add(1);
+        } else if op.is("Q") {
+            match open.checked_sub(1) {
+                Some(left) => open = left,
+                None if untouched && spare < ISOLATION_MAX_DEPTH => spare = spare.saturating_add(1),
+                None => edits.push((op.span.clone(), Vec::new())),
+            }
+        } else if open == 0 {
+            untouched = false;
+        }
+    }
+    // Whether an operator put after the content would be read as one.
+    let end = ops.last().map_or(0, |op| op.span.end);
+    let tail = pieces.data().get(end..).unwrap_or_default();
+    let after = pdfcraft_content::parse(&[tail, b"\nQ"].concat());
+    // Renderers are stricter than this parser about an array or dictionary left open.
+    let left_open = tail.iter().any(|b| matches!(b, b'(' | b'[' | b'<'));
+    if left_open || !after.ops.last().is_some_and(|op| op.is("Q")) {
+        edits.push((end..pieces.data().len(), Vec::new()));
+    }
+    if edits.is_empty() {
+        return Some(Settled { list: list.to_vec(), open, spare });
+    }
+    let list = match crate::text::rewritten_contents(doc, &streams, pieces.splice(edits)) {
+        Object::Array(list) => list,
+        one => vec![one],
+    };
+    Some(Settled { list, open, spare })
 }
 
 /// Put a mark's content on a page: behind (with the behind-marks at the start) or on top
@@ -337,11 +417,17 @@ pub(crate) fn place_tagged(doc: &mut Document, page: &pdfcraft_model::Page, tag:
         None
     } else {
         match isolation(doc, &list) {
-            Isolation::Clean { suffix, marked, .. } => suffix.map(|split| (split, 0, marked)),
+            Isolation::Clean { suffix, marked, .. } => suffix.map(|split| (split, 0, 0, marked)),
             // Content that can't be read precisely is wrapped whole, as before: after the
             // behind-marks at the start. A `q` it leaves open is closed at its end, where
             // closing it changes nothing already drawn.
-            Isolation::Unknown { unclosed, marked } => (behind_marks < list.len()).then_some((behind_marks, unclosed, marked)),
+            Isolation::Unknown { unclosed, marked } => {
+                let (open, spare) = settle(doc, &list).map_or((0, 0), |settled| {
+                    list = settled.list;
+                    (settled.open, settled.spare)
+                });
+                (behind_marks < list.len()).then_some((behind_marks, unclosed.max(open), spare, marked))
+            }
             // Content left inside an optional-content sequence it cannot close could be hidden.
             Isolation::TooDeep => return Err(too_deep_on_top()),
         }
@@ -356,11 +442,12 @@ pub(crate) fn place_tagged(doc: &mut Document, page: &pdfcraft_model::Page, tag:
         let at = list.iter().take(behind_marks).rposition(|o| stream_tag(doc, o).as_deref() == Some(MarkKind::Background.tag())).map_or(0, |i| i + 1);
         list.insert(at, mark);
     } else {
-        if let Some((split, unclosed, marked)) = wrap {
+        if let Some((split, unclosed, spare, marked)) = wrap {
             let mut close_bytes = b"\nEMC".repeat(marked);
             close_bytes.extend_from_slice(&b"\nQ".repeat(unclosed));
             close_bytes.extend_from_slice(WRAP_CLOSE);
-            let open = Object::Ref(doc.add(Object::Stream(Stream::from_raw(tagged("Wrap"), WRAP_OPEN.to_vec()))));
+            let open =
+                Object::Ref(doc.add(Object::Stream(Stream::from_raw(tagged("Wrap"), [SPARE_OPEN.repeat(spare).as_slice(), WRAP_OPEN].concat()))));
             let close = Object::Ref(doc.add(Object::Stream(Stream::from_raw(tagged("Wrap"), close_bytes))));
             list.insert(split.min(list.len()), open);
             list.push(close);

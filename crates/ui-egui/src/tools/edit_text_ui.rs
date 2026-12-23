@@ -362,7 +362,7 @@ impl LineEditor {
     pub(crate) fn refresh_source(&mut self, block: &pdfcraft_engine::TextBlock, lines: Vec<pdfcraft_engine::TextLine>) {
         self.source_rect = block.rect.map(|v| v as f32);
         self.multiline = block.rows.len() > 1;
-        self.source = Some((block.clone(), lines));
+        self.source = Some(pdfcraft_engine::upright_paragraph(block, &lines));
         let before = std::mem::replace(&mut self.text, block.editor_text.clone());
         if self.text != before {
             // A byte range of the old text: it may name other characters, or none, in the new.
@@ -610,6 +610,16 @@ pub(crate) fn hit(xf: &PageXform, info: &DocInfo, page: usize, lines: &[pdfcraft
     })
 }
 
+/// BailanCraft: screen pixels per point of `page`. A paragraph's box can't say: on a page turned a
+/// quarter its width on the screen is its height in user space, which made the editor of a sideways
+/// scan many times too large.
+fn pixels_per_point(xf: &PageXform, info: &DocInfo, page: usize) -> f32 {
+    let Some(p) = info.pages.get(page) else { return 1.0 };
+    let [x0, y0, x1, y1] = p.crop;
+    let across = if (i64::from(p.rotation) + i64::from(xf.rot)) % 180 == 0 { x1 - x0 } else { y1 - y0 };
+    xf.rect.width() / across.abs().max(1.0)
+}
+
 pub(crate) fn user_box(xf: &PageXform, info: &DocInfo, page: usize, r: Rect) -> [f64; 4] {
     let p = &info.pages[page];
     let (a, b) = (xf.screen_to_view(r.min), xf.screen_to_view(r.max));
@@ -626,8 +636,9 @@ fn open_editor(cx: PageToolContext<'_>, lines: &[pdfcraft_engine::TextBlock], bo
     view.image_selection = None;
     let source_lines = doc.text_lines(page);
     let text = l.editor_text.clone();
-    // Screen pixels per point, from the box's width.
-    let scale = (b.width() - 4.0) / ((l.rect[2] - l.rect[0]).max(1.0) as f32);
+    let scale = pixels_per_point(xf, &doc.info, page);
+    // BailanCraft: laid out as the rewrite lays it out: upright, recognised text at its real size.
+    let (shown, source_lines) = pdfcraft_engine::upright_paragraph(l, &source_lines);
     // How far the editor box may grow: a single-line paragraph's rewrite grows to the
     // page's right edge, a multi-line paragraph rewraps to its own width.
     let right = xf.rect.right().min(view.viewport_rect().right()) - 6.0;
@@ -642,15 +653,15 @@ fn open_editor(cx: PageToolContext<'_>, lines: &[pdfcraft_engine::TextBlock], bo
         rect: *b,
         source_rect: l.rect.map(|v| v as f32),
         multiline: l.rows.len() > 1,
-        source: Some((l.clone(), source_lines)),
+        source: Some((shown.clone(), source_lines)),
         fonts: install_source_fonts(ui.ctx(), doc, page),
         overflow: false,
         max_width,
-        size: (l.size as f32 * scale).clamp(8.0, 72.0),
+        size: (shown.size as f32 * scale).clamp(8.0, 72.0),
         focus: true,
         had_focus: false,
-        look: look_of(l),
-        look0: look_of(l),
+        look: look_of(&shown),
+        look0: look_of(&shown),
         family_chosen: false,
         size_chosen: false,
         extras: Extras::default(),
@@ -846,7 +857,9 @@ pub(crate) fn overlay(ctx: &egui::Context, view: &mut DocView, info: &DocInfo) -
     }
     ed.rect = xf.user_rect(info, ed.page, ed.source_rect);
     ed.max_width = ed.rect.width();
-    let scale = (ed.rect.width() / (ed.source_rect[2] - ed.source_rect[0]).abs().max(0.01)).max(0.01);
+    let scale = pixels_per_point(&xf, info, page).max(0.01);
+    // BailanCraft: along its lines, which run down the screen for text turned on it.
+    let paragraph_width = ed.source.as_ref().map_or(ed.rect.width(), |(block, _)| (block.rect[2] - block.rect[0]) as f32 * scale);
     ed.size = (ed.look.size as f32 * scale).clamp(1.0, 300.0);
     // egui draws the caret at least one row of this font tall. Each row already has its source
     // row's height, so the font stays below every row (half the region's smallest size): on a
@@ -879,9 +892,9 @@ pub(crate) fn overlay(ctx: &egui::Context, view: &mut DocView, info: &DocInfo) -
             let width = if !ed.multiline && single_run && !ed.text.contains('\n') && ed.has_changes() {
                 let job = editor_job(ui, ed, &ed.text, scale, f32::INFINITY);
                 let natural = ui.fonts_mut(|f| f.layout_job(job)).size().x;
-                natural.max(ed.size * 0.4).min((xf.rect.right() - ed.rect.left() - 36.0 * scale).max(ed.rect.width()))
+                natural.max(ed.size * 0.4).min((xf.rect.right() - ed.rect.left() - 36.0 * scale).max(paragraph_width))
             } else {
-                ed.rect.width().max(1.0)
+                paragraph_width.max(1.0)
             };
             ui.set_width(width);
             let measured = editor_galley(ui, ed, &ed.text, scale, width);
@@ -1208,6 +1221,23 @@ C", &picked
             typing_from: None,
         };
         (app, ed)
+    }
+
+    /// BailanCraft: the editor's scale is the page's, however the page or the view is turned. It
+    /// was read off the paragraph's box, whose width on a page turned a quarter is its height in
+    /// user space: on a sideways scan the box of a number covered the table around it.
+    #[test]
+    fn the_editor_scale_ignores_turned_pages() {
+        for page_rotation in [0, 90, 180, 270] {
+            for view_rotation in [0, 90, 180, 270] {
+                let (width, height) = if page_rotation % 180 == 0 { (300.0, 400.0) } else { (400.0, 300.0) };
+                let page = pdfcraft_render::PageInfo { width, height, label: String::new(), crop: [0.0, 0.0, 300.0, 400.0], rotation: page_rotation };
+                let info = DocInfo { pages: vec![page], ..Default::default() };
+                let size = if view_rotation % 180 == 0 { egui::vec2(width, height) } else { egui::vec2(height, width) } * 1.5;
+                let xf = PageXform { rect: Rect::from_min_size(Pos2::new(10.0, 20.0), size), rot: view_rotation, pw: width, ph: height };
+                assert!((pixels_per_point(&xf, &info, 0) - 1.5).abs() < 1e-4, "page {page_rotation}, view {view_rotation}");
+            }
+        }
     }
 
     #[test]

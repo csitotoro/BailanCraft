@@ -6,9 +6,10 @@ use super::fallback::{
 use super::interp::{Carry, Origin, TextState, interpret};
 use super::lines::{content_streams, page_dict, rewritten_contents, splice, text_lines};
 use super::{
-    Dict, Document, EditError, HashMap, Matrix, Metrics, Object, Op, PdfString, Pieces, TextLine, TextSession, alignment_frame, group_blocks,
-    is_centred, parse, rewrite_styled_block,
+    Dict, Document, EditError, HashMap, Matrix, Metrics, Object, Op, PdfString, Pieces, Styled, TextLine, TextSession, alignment_frame, group_blocks,
+    is_centred, parse, rewrite_styled_block, upright,
 };
+use pdfcraft_fonts::letter_size::LetterSize;
 
 /// What replacing a line did.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,8 +95,9 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
                 let runs = type3_encode(&fallback, &fallback_shown)
                     .ok_or_else(|| EditError::Invalid(format!("\"{text}\" can't be shown by the {} fallback", fallback.family)))?;
                 let size = font_size_before(&ops, first).unwrap_or(target.size);
+                let fit = stand_in_fit(doc, &fonts_res, &target.font, type3_letters(&fallback));
                 for (name, bytes) in runs {
-                    replacement.push(Op::new("Tf", vec![Object::name(&name), pdfcraft_content::num(size)]));
+                    replacement.push(Op::new("Tf", vec![Object::name(&name), pdfcraft_content::num(size * fit)]));
                     replacement.push(Op::new("Tj", vec![Object::String(PdfString::literal(bytes))]));
                 }
                 replacement.push(Op::new("Tf", vec![Object::name(&target.font), pdfcraft_content::num(size)]));
@@ -112,7 +114,8 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
                 let family = source_family(&target.base_font);
                 let base = family.base_font(target.bold, target.italic);
                 let substitute_name = format!("PCEd{}", base.replace('-', ""));
-                replacement.push(Op::new("Tf", vec![Object::name(&substitute_name), pdfcraft_content::num(size)]));
+                let fit = stand_in_fit(doc, &fonts_res, &target.font, LetterSize::of_standard(base));
+                replacement.push(Op::new("Tf", vec![Object::name(&substitute_name), pdfcraft_content::num(size * fit)]));
                 replacement.push(Op::new("Tj", vec![Object::String(PdfString::literal(win))]));
                 replacement.push(Op::new("Tf", vec![Object::name(&target.font), pdfcraft_content::num(size)]));
                 substituted = Some(base.to_string());
@@ -139,6 +142,46 @@ pub(crate) fn replace_line_with_limit(doc: &mut Document, page: usize, line: usi
         }
     })?;
     Ok(LineEdit { substituted })
+}
+
+/// BailanCraft: how tall the letters of generated glyphs are: Inter's are the measure. The Japanese
+/// and Hebrew faces keep the em of the text they stand in for.
+fn type3_letters(fallback: &Type3Fallback) -> LetterSize {
+    LetterSize { latin: fallback.family.starts_with("Inter").then_some(1.0), thai: None }
+}
+
+/// BailanCraft: what the size of text in the page's font `source` is multiplied by when another
+/// face stands in for it, for its letters to stay as tall as they were.
+fn stand_in_fit(doc: &Document, fonts: &Dict, source: &str, stand_in: LetterSize) -> f64 {
+    fonts
+        .get(source.as_bytes())
+        .and_then(|f| doc.resolve(f).as_dict().cloned())
+        .map_or(1.0, |font| LetterSize::of_document_font(doc, &font).fit(stand_in))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether [`installed_face_completes`] looks at the fonts installed on this computer.
+    pub(crate) static INSTALLED_FACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// BailanCraft: whether `text` has characters `line`'s font can't show and its own face, installed
+/// on this computer, can. The styled rewrite draws them in that face.
+fn installed_face_completes(doc: &Document, fonts: &Dict, line: &TextLine, text: &str) -> bool {
+    // Tests expect one face whichever fonts the computer has.
+    #[cfg(test)]
+    if !INSTALLED_FACES.with(std::cell::Cell::get) {
+        return false;
+    }
+    let Some(metrics) = fonts.get(line.font.as_bytes()).and_then(|f| doc.resolve(f).as_dict().cloned()).map(|f| Metrics::from_dict(doc, &f)) else {
+        return false;
+    };
+    let missing: String = text.chars().filter(|c| !c.is_whitespace() && !source_encodes(&metrics, c.encode_utf8(&mut [0; 4]))).collect();
+    !missing.is_empty()
+        && pdfcraft_fonts::system_faces::matching(&line.base_font)
+            .into_iter()
+            .filter_map(pdfcraft_fonts::system_faces::program)
+            .any(|bytes| pdfcraft_fonts::embedding::covers(&bytes, &missing))
 }
 
 /// The size of the last `Tf` before operator `at`.
@@ -246,8 +289,10 @@ fn choose_rewrite_path(
     });
     let has_multiple_runs = block.rows.iter().any(|row| row.len() > 1)
         || members.iter().any(|line| line.font != first.font || line.size != first.size || line.color != first.color);
-    let source_requires_styled_path =
-        has_special_text || registered_face || text.is_some_and(|draft| source_program_completes(doc, fonts, first, draft)) || has_multiple_runs;
+    let source_requires_styled_path = has_special_text
+        || registered_face
+        || text.is_some_and(|draft| source_program_completes(doc, fonts, first, draft) || installed_face_completes(doc, fonts, first, draft))
+        || has_multiple_runs;
     let explicit_styled_text = !style.ranges.is_empty() || style.resource.is_some();
     Ok(RewriteDispatch {
         upright,
@@ -800,6 +845,11 @@ pub(crate) fn rewrite_block_from(
             "selected-row alignment of existing paragraphs is not supported until it can be preserved across editing sessions".into(),
         ));
     }
+    // BailanCraft: turned Thai and recognised text whose font draws nothing are laid out by the
+    // styled rewrite, once the paragraph is upright and in a font that draws.
+    if let Some(prepared) = upright::prepare(&lines, &blocks, block, text.unwrap_or(&b.editor_text)) {
+        return rewrite_prepared_block(doc, page, (&lines, &prepared, block), text, style, max_glyphs);
+    }
     // An alignment for a one-row paragraph is laid out across the column it sits in, as a
     // paragraph of that width moved to its left edge.
     let framed;
@@ -830,7 +880,7 @@ pub(crate) fn rewrite_block_from(
         return Err(EditError::Invalid("justification of mixed-style existing paragraphs is not supported".into()));
     }
     if dispatch.use_styled_path {
-        return rewrite_styled_block(doc, page, &b, &lines, text, style, max_glyphs);
+        return rewrite_styled_block(doc, page, &Styled { block: &b, lines: &lines, turn: None, stand_in: false }, text, style, max_glyphs);
     }
     let upright = dispatch.upright;
     let streams = content_streams(doc, &p.dict)?;
@@ -876,6 +926,15 @@ pub(crate) fn rewrite_block_from(
     let tm = emit_text_matrix(o, emit)?;
     let type3 = if !reuse && needs_type3(&flat) { Some(type3_font(doc, &mut fonts_res, &flat, family, bold, max_glyphs)?) } else { None };
     let source_metrics = source.metrics.as_ref().filter(|_| reuse);
+    // BailanCraft: a face standing in draws letters as tall as the source's, on the source's line
+    // spacing. A chosen size or face is taken as it is.
+    let nominal = size;
+    let size = if reuse || style.size.is_some() || style.family.is_some() {
+        size
+    } else {
+        let stand_in = type3.as_ref().map_or_else(|| LetterSize::of_standard(family.base_font(bold, italic)), type3_letters);
+        size * stand_in_fit(doc, &fonts_res, &font_name, stand_in)
+    };
     let advance = Advance {
         source: source_metrics,
         type3: type3.as_ref(),
@@ -910,7 +969,7 @@ pub(crate) fn rewrite_block_from(
         },
         &mut fonts_res,
     )?;
-    let lead = line_lead(&b, &lines, style, &LeadScale { k, size, old_size, leading: o_state.leading });
+    let lead = line_lead(&b, &lines, style, &LeadScale { k, size: nominal, old_size, leading: o_state.leading });
     let start = last.ops.first().copied().unwrap_or(emit.bt_op);
     let split = shows_before_paragraph(&ops, emit.bt_op, start, &dropped);
     // What the text after the paragraph expects, and what is in force where the paragraph is
@@ -984,6 +1043,40 @@ pub(crate) fn rewrite_block_from(
     })?;
     crate::draw_on_top(doc, &p, emit.ctm, &on_top)?;
     Ok(LineEdit { substituted: font.substituted })
+}
+
+/// BailanCraft: [`rewrite_block_from`] for paragraph `block` of the page as `prepared` has it.
+/// `lines` are the page's own.
+fn rewrite_prepared_block(
+    doc: &mut Document,
+    page: usize,
+    (lines, prepared, block): (&[TextLine], &upright::Prepared, usize),
+    text: Option<&str>,
+    style: &BlockStyle,
+    max_glyphs: usize,
+) -> Result<LineEdit, EditError> {
+    let b = prepared.blocks.get(block).ok_or_else(|| EditError::Invalid(format!("page {} has no paragraph {}", page + 1, block + 1)))?;
+    let members: Vec<&TextLine> = b.lines.iter().filter_map(|i| lines.get(*i)).collect();
+    let mut dropped = coincident_ops(lines, &members);
+    dropped.extend(members.iter().flat_map(|l| l.ops.iter().copied()));
+    refuse_clipping_text(lines, &dropped)?;
+    members.iter().try_for_each(|line| line.ensure_editable())?;
+    if b.invisible {
+        crate::check_on_top(doc, &page_dict(doc, page)?)?;
+    }
+    if style.align == Some(crate::added::Align::Justify) {
+        return Err(EditError::Invalid("justification of mixed-style existing paragraphs is not supported".into()));
+    }
+    let mut style = style.clone();
+    if let (Some(turn), Some(offset)) = (prepared.turn, style.offset) {
+        style.offset = Some(turn.point(offset));
+    }
+    if let Some([left, right]) = alignment_frame(&prepared.lines, &prepared.blocks, b, &style, text.unwrap_or(&b.editor_text)) {
+        style.width = Some(right - left);
+        style.offset = Some([left - b.rect[0], 0.0]);
+    }
+    let source = Styled { block: b, lines: &prepared.lines, turn: prepared.turn, stand_in: prepared.stand_in };
+    rewrite_styled_block(doc, page, &source, text, &style, max_glyphs)
 }
 
 /// The cover (when [`BlockStyle::cover`] asks for one) and visible rendering that start a

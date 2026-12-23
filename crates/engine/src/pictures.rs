@@ -24,6 +24,11 @@ pub(crate) fn embed_image(
     pdfcraft_create::image_xobject(doc, name, bytes)
 }
 
+/// BailanCraft: the size in points a picture is added to a page at. `None` for a file that is no picture.
+pub fn picture_size(name: &str, bytes: &[u8]) -> Option<(f64, f64)> {
+    embed_image(&mut pdfcraft_cos::Document::new_empty(), name, bytes).ok().map(|(_, size)| size)
+}
+
 /// The largest box of `w`:`h` shape inside `rect`, centred in it: a stamp's picture keeps its
 /// shape in a box of any other shape. A box that is already that shape (to within rounding) is
 /// kept exactly, so callers that size it themselves get their box back. An empty or non-finite

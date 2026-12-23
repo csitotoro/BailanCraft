@@ -6,6 +6,7 @@ use super::{
     no_glyph_for, page_dict, reveal_ops, rewritten_contents, source_encodes, source_family, source_program, source_show, source_space, source_width,
     splice, type3_faces, type3_glyph, write_type3_glyphs,
 };
+use pdfcraft_fonts::letter_size::{Fits, LetterSize};
 
 // The draft is capped at 4 MiB; also bound the outline data prepared across all fallback faces.
 // A glyph budget worth 64 full batches (15,360 glyphs with the production batch size).
@@ -33,6 +34,8 @@ struct FontResolver<'a> {
     metrics: &'a mut std::collections::BTreeMap<String, Metrics>,
     full_faces: HashMap<String, String>,
     programs: HashMap<String, Option<std::sync::Arc<Vec<u8>>>>,
+    /// BailanCraft: how the faces standing in for others are sized.
+    fits: Fits,
 }
 
 impl FontResolver<'_> {
@@ -93,7 +96,9 @@ impl FontResolver<'_> {
         let (Some(face), Some(bytes)) = (pdfcraft_fonts::document_thai_font(), pdfcraft_fonts::thai_draw::static_thai_face()) else {
             return Ok(None);
         };
-        self.embed_face("bailancraft thai".into(), bytes, face.family, "the Thai font could not be loaded").map(Some)
+        let name = self.embed_face(BUNDLED_THAI.into(), bytes, face.family, "the Thai font could not be loaded")?;
+        self.fits.stand_in(&name, LetterSize::of_program(bytes));
+        Ok(Some(name))
     }
 
     fn embed_face(&mut self, key: String, bytes: &[u8], family: &str, missing_message: &str) -> Result<String, EditError> {
@@ -119,13 +124,38 @@ impl FontResolver<'_> {
         font.set(b"Encoding".to_vec(), Object::name("WinAnsiEncoding"));
         self.metrics.entry(name.clone()).or_insert_with(|| Metrics::from_dict(self.doc, &font));
         self.fonts.set(name.clone().into_bytes(), Object::Dict(font));
+        self.fits.stand_in(&name, LetterSize::of_standard(base));
         name
+    }
+
+    /// BailanCraft: the words of `text` (byte ranges) that go whole into a stand-in: no face of the
+    /// source's design shows all their letters, and a standard face does. A word that kept the
+    /// letters its subset has changed typeface in the middle ("Quantity", "98760").
+    fn words_to_replace(&mut self, source: &TextLine, text: &str) -> Result<Vec<std::ops::Range<usize>>, EditError> {
+        let mut words = Vec::new();
+        let mut at = 0;
+        for word in text.split(|c: char| c.is_whitespace() || pdfcraft_fonts::thai_draw::is_thai(c)) {
+            // From where the word before it and its separator end.
+            let start = text.get(at..).and_then(|rest| rest.find(word)).map_or(at, |found| at + found);
+            at = start + word.len();
+            if word.is_empty() || needs_type3(word) || pdfcraft_fonts::source_shaping::required(word) {
+                continue;
+            }
+            for c in word.chars() {
+                if self.encodable_font(source, c.encode_utf8(&mut [0; 4]), None)?.is_none() {
+                    words.push(start..at);
+                    break;
+                }
+            }
+        }
+        Ok(words)
     }
 }
 
 struct PreparedCharacters {
     values: Vec<StyledChar>,
     substituted: Option<String>,
+    fits: Fits,
 }
 
 struct CharacterPreparation<'a> {
@@ -147,7 +177,7 @@ impl CharacterPreparation<'_> {
         let mut chars = Vec::new();
         let mut substituted = None;
         let mut fallback = FallbackBuilder::new(max_glyphs);
-        let mut resolver = FontResolver { doc, fonts, metrics, full_faces: HashMap::new(), programs: HashMap::new() };
+        let mut resolver = FontResolver { doc, fonts, metrics, full_faces: HashMap::new(), programs: HashMap::new(), fits: Fits::default() };
         // BailanCraft: when some Thai of the paragraph can't be shown in its source font (a
         // subset holds only the glyphs it used), all its Thai is drawn in the bundled Thai face,
         // so one row doesn't mix two Thai typefaces. A face the user picked is kept.
@@ -201,6 +231,9 @@ impl CharacterPreparation<'_> {
             // rest of an invoice made with an older Cordia New.
             let thai_font = thai_font.or(span_font);
             let thai_only = thai_font.is_some() && pdfcraft_fonts::thai_draw::has_thai(draft.get(range.clone()).unwrap_or_default());
+            let requested = overrides.get(&index).and_then(|range| range.resource.as_deref()).or(style.resource.as_deref());
+            let replaced =
+                if requested.is_none() { resolver.words_to_replace(source, draft.get(range.clone()).unwrap_or_default())? } else { Vec::new() };
             for (offset, ch) in draft.get(range).unwrap_or_default().char_indices() {
                 if ch == '\n' {
                     chars.push((ch, index, source.font.clone()));
@@ -212,8 +245,9 @@ impl CharacterPreparation<'_> {
                     continue;
                 }
                 let text = ch.to_string();
-                let requested = overrides.get(&index).and_then(|range| range.resource.as_deref()).or(style.resource.as_deref());
+                let replace = replaced.iter().any(|word| word.contains(&offset));
                 let own = thai_only
+                    && !replace
                     && !pdfcraft_fonts::thai_draw::is_thai(ch)
                     && !is_combining_mark(ch)
                     && resolver.metrics.get(&source.font).is_some_and(|metrics| source_encodes(metrics, &text));
@@ -221,7 +255,7 @@ impl CharacterPreparation<'_> {
                     source.font.clone()
                 } else if let Some(name) = thai_font.clone() {
                     name
-                } else if let Some(name) = resolver.encodable_font(source, &text, requested)? {
+                } else if let Some(name) = if replace { None } else { resolver.encodable_font(source, &text, requested)? } {
                     name
                 } else if needs_type3(&text) {
                     fallback.prepare(source, ch, &text, chars.len())?
@@ -239,10 +273,15 @@ impl CharacterPreparation<'_> {
                 chars.push((ch, index, name));
             }
         }
-        drop(resolver);
+        let mut fits = resolver.fits;
         for group in fallback.groups {
             let written = write_type3_glyphs(doc, fonts, group.face, false, group.glyphs, fallback.per_font);
+            // Letters are sized to the ones they stand among; Japanese keeps its em.
+            let letters = group.positions.iter().filter_map(|at| chars.get(*at)).all(|c| u32::from(c.0) < 0x0530);
             for name in &written.names {
+                if letters {
+                    fits.stand_in(name, LetterSize::of_program(group.face.bytes));
+                }
                 let font = fonts
                     .get(name.as_bytes())
                     .and_then(|resource| doc.dict(resource))
@@ -256,7 +295,17 @@ impl CharacterPreparation<'_> {
             }
             substituted = Some(written.family.to_owned());
         }
-        Ok(PreparedCharacters { values: chars, substituted })
+        // BailanCraft: how each stand-in fits, and the bundled Thai face where `shape_source` may take it.
+        if let Some(bytes) = pdfcraft_fonts::thai_draw::static_thai_face().filter(|_| pdfcraft_fonts::thai_draw::has_thai(draft)) {
+            fits.stand_in(BUNDLED_THAI, LetterSize::of_program(bytes));
+        }
+        for (c, index, name) in &chars {
+            fits.note(doc, fonts, &lines.get(*index).unwrap_or(first).font, name);
+            if pdfcraft_fonts::thai_draw::is_thai(*c) {
+                fits.note(doc, fonts, name, BUNDLED_THAI);
+            }
+        }
+        Ok(PreparedCharacters { values: chars, substituted, fits })
     }
 }
 
@@ -316,7 +365,19 @@ struct StyledLines<'a> {
 type StyledChar = (char, usize, String);
 type StyledRows = Vec<Vec<StyledChar>>;
 type RowRanges = Vec<std::ops::Range<usize>>;
-type ShapedRunCache = HashMap<(usize, usize), (Vec<u8>, pdfcraft_fonts::source_shaping::ShapedRun, String)>;
+type ShapedRunCache = HashMap<(usize, usize), ShapedText>;
+
+/// A run shaped by the complete face `bytes`.
+struct ShapedText {
+    bytes: Vec<u8>,
+    run: pdfcraft_fonts::source_shaping::ShapedRun,
+    family: String,
+    /// BailanCraft: what the run's size is multiplied by, when another design stands in.
+    fit: f64,
+}
+
+/// BailanCraft: the bundled Thai face, as [`Fits`] knows it where no resource names it.
+const BUNDLED_THAI: &str = "bailancraft thai";
 
 struct ShapedRows {
     runs: ShapedRunCache,
@@ -328,6 +389,7 @@ fn prepare_shaped_rows(
     fonts: &Dict,
     rows: &[Vec<StyledChar>],
     kept: &[bool],
+    fits: &Fits,
     advance: impl Fn(&StyledChar) -> f64,
 ) -> Result<ShapedRows, EditError> {
     let mut runs = HashMap::new();
@@ -339,8 +401,8 @@ fn prepare_shaped_rows(
             let segment = row.get(at..end).unwrap_or_default();
             advances.insert((row_index, at), segment.iter().map(&advance).sum::<f64>());
             let text: String = segment.iter().map(|character| character.0).collect();
-            if let Some((bytes, shaped, family)) = shape_source(doc, fonts, &item.2, &text)? {
-                runs.insert((row_index, at), (bytes, shaped, family));
+            if let Some(shaped) = shape_source(doc, fonts, &item.2, &text, fits)? {
+                runs.insert((row_index, at), shaped);
             }
             at = end;
         }
@@ -350,8 +412,8 @@ fn prepare_shaped_rows(
 
 fn embed_shaped_resources(doc: &mut Document, fonts: &mut Dict, runs: &ShapedRunCache) -> Result<HashMap<(usize, usize), String>, EditError> {
     let mut resources = HashMap::new();
-    for (key, (bytes, shaped, family)) in runs {
-        let mappings: Vec<_> = shaped.glyphs.iter().map(|glyph| (glyph.text.clone(), glyph.id)).collect();
+    for (key, ShapedText { bytes, run, family, .. }) in runs {
+        let mappings: Vec<_> = run.glyphs.iter().map(|glyph| (glyph.text.clone(), glyph.id)).collect();
         let resource = pdfcraft_fonts::embedding::embed_mapping(doc, fonts, bytes, family, &mappings).map_err(EditError::Invalid)?;
         resources.insert(*key, resource);
     }
@@ -432,7 +494,10 @@ fn calibration_factors(
                 * across(source);
             let changed_face =
                 style.resource.is_some() || overrides.get(&index).is_some_and(|range| range.family.is_some() || range.resource.is_some());
-            let factor = if nominal > 0.0 && !changed_face { ((source.rect[2] - source.rect[0]) / nominal).clamp(0.5, 2.0) } else { 1.0 };
+            // BailanCraft: a word the font can't write back (its SARA AM is two glyphs, say) isn't in
+            // the nominal width; held to the rest, the line's Latin was stretched to twice its width.
+            let complete = source_encodes(metrics, &source.text);
+            let factor = if nominal > 0.0 && !changed_face && complete { ((source.rect[2] - source.rect[0]) / nominal).clamp(0.5, 2.0) } else { 1.0 };
             calibration.insert(index, factor);
         }
     }
@@ -502,7 +567,7 @@ fn page_font_metrics(
     (fonts, metrics)
 }
 
-fn paragraph_geometry(doc: &Document, page: &pdfcraft_model::Page, block: &TextBlock, style: &BlockStyle) -> Result<(f64, f64, f64), EditError> {
+fn paragraph_geometry(crop: [f64; 4], block: &TextBlock, style: &BlockStyle) -> Result<(f64, f64, f64), EditError> {
     if [style.size, style.line_spacing, style.char_spacing, style.scale, style.width].iter().flatten().any(|value| !value.is_finite())
         || style.color.is_some_and(|color| color.iter().any(|value| !value.is_finite()))
     {
@@ -513,7 +578,7 @@ fn paragraph_geometry(doc: &Document, page: &pdfcraft_model::Page, block: &TextB
         return Err(EditError::Invalid("the paragraph's position and width must be finite".into()));
     }
     let natural = if block.invisible || block.rows.len() == 1 {
-        (page.crop(doc)[2] - 36.0 - (block.rect[0] + dx)).max(block.rect[2] - block.rect[0])
+        (crop[2] - 36.0 - (block.rect[0] + dx)).max(block.rect[2] - block.rect[0])
     } else {
         block.rect[2] - block.rect[0]
     };
@@ -697,12 +762,7 @@ fn apply_range_styles<'a>(
 }
 
 /// Shape in the source or an explicitly registered matching full face. Never use interface fonts.
-fn shape_source(
-    doc: &Document,
-    fonts: &Dict,
-    name: &str,
-    text: &str,
-) -> Result<Option<(Vec<u8>, pdfcraft_fonts::source_shaping::ShapedRun, String)>, EditError> {
+fn shape_source(doc: &Document, fonts: &Dict, name: &str, text: &str, fits: &Fits) -> Result<Option<ShapedText>, EditError> {
     if !pdfcraft_fonts::source_shaping::required(text) {
         return Ok(None);
     }
@@ -719,18 +779,18 @@ fn shape_source(
     for font in candidates {
         if let Some(bytes) = pdfcraft_fonts::pdf::embedded_sfnt(doc, &font)
             && pdfcraft_fonts::embedding::covers(&bytes, text)
-            && let Ok(shaped) = pdfcraft_fonts::source_shaping::shape(&bytes, text)
+            && let Ok(run) = pdfcraft_fonts::source_shaping::shape(&bytes, text)
         {
-            return Ok(Some((bytes, shaped, family)));
+            return Ok(Some(ShapedText { bytes, run, family, fit: 1.0 }));
         }
     }
     // BailanCraft: the complete face, installed on this computer.
     for face in pdfcraft_fonts::system_faces::matching(&family) {
         if let Some(bytes) = pdfcraft_fonts::system_faces::program(face)
             && pdfcraft_fonts::embedding::covers(&bytes, text)
-            && let Ok(shaped) = pdfcraft_fonts::source_shaping::shape(&bytes, text)
+            && let Ok(run) = pdfcraft_fonts::source_shaping::shape(&bytes, text)
         {
-            return Ok(Some((bytes.to_vec(), shaped, face.postscript.clone())));
+            return Ok(Some(ShapedText { bytes: bytes.to_vec(), run, family: face.postscript.clone(), fit: 1.0 }));
         }
     }
     // BailanCraft: Thai documents usually embed only a subset of their font (CordiaNew,
@@ -741,9 +801,10 @@ fn shape_source(
     if pdfcraft_fonts::thai_draw::has_thai(text)
         && let (Some(face), Some(bytes)) = (pdfcraft_fonts::document_thai_font(), pdfcraft_fonts::thai_draw::static_thai_face())
         && pdfcraft_fonts::embedding::covers(bytes, text)
-        && let Ok(shaped) = pdfcraft_fonts::source_shaping::shape(bytes, text)
+        && let Ok(run) = pdfcraft_fonts::source_shaping::shape(bytes, text)
     {
-        return Ok(Some((bytes.to_vec(), shaped, face.family.replace(' ', ""))));
+        let fit = fits.get(name, BUNDLED_THAI);
+        return Ok(Some(ShapedText { bytes: bytes.to_vec(), run, family: face.family.replace(' ', ""), fit }));
     }
     Err(EditError::Invalid("complex text needs the complete source TrueType/OpenType face; load that font before editing".into()))
 }
@@ -1002,17 +1063,53 @@ fn run_char_spacing(overrides: &HashMap<usize, &RangeStyle>, style: &BlockStyle,
         .map_or(source.origin.state.char_spacing, |c| c / source.origin.k.max(1e-6))
 }
 
+/// What [`rewrite_styled_block`] rewrites: a paragraph of a page's `lines`.
+#[derive(Clone, Copy)]
+pub(crate) struct Styled<'a> {
+    pub block: &'a TextBlock,
+    pub lines: &'a [TextLine],
+    /// BailanCraft: how the page was turned to make the paragraph upright ([`super::super::upright`]).
+    pub turn: Option<super::super::upright::Turn>,
+    /// BailanCraft: whether its runs stand in for a font without glyphs.
+    pub stand_in: bool,
+}
+
+impl Styled<'_> {
+    /// The page's crop box, turned with it.
+    fn crop(&self, crop: [f64; 4]) -> [f64; 4] {
+        self.turn.map_or(crop, |turn| turn.rect(crop))
+    }
+
+    /// The CTM `ctm` of the turned page, in user space.
+    fn user_ctm(&self, ctm: [f64; 6]) -> [f64; 6] {
+        self.turn.map_or(ctm, |turn| turn.ctm_back(ctm))
+    }
+
+    /// The runs whose letters are stretched to the width their source had: not those standing in
+    /// for a font without glyphs, which were sized to the scan already.
+    fn calibrated(&self) -> &[TextLine] {
+        if self.stand_in { &[] } else { self.lines }
+    }
+
+    /// Where the rewrite can reach, in user space.
+    fn reach(&self, reach: &crate::Reach) -> [f64; 4] {
+        let reach = reach.bounds();
+        self.turn.map_or(reach, |turn| turn.rect_back(reach))
+    }
+}
+
 /// Rewrite visual rows while keeping the source style on each surviving character. Resource
 /// names may differ between Unicode subsets of the same face; encoding searches those subsets.
+/// Rows are laid out along the x axis of the page as `source` gives it: turned, for turned text.
 pub(crate) fn rewrite_styled_block(
     doc: &mut Document,
     page: usize,
-    block: &TextBlock,
-    lines: &[TextLine],
+    source: &Styled<'_>,
     text: Option<&str>,
     style: &BlockStyle,
     max_glyphs: usize,
 ) -> Result<LineEdit, EditError> {
+    let Styled { block, lines, .. } = *source;
     let first = block.lines.first().and_then(|i| lines.get(*i)).ok_or_else(|| EditError::Invalid("the paragraph has no source runs".into()))?;
     let draft = replacement_text(block, text)?;
     if has_no_effective_style_change(block, draft, style) {
@@ -1028,7 +1125,8 @@ pub(crate) fn rewrite_styled_block(
     let p = page_dict(doc, page)?;
     let mut res = p.dict.get(b"Resources").and_then(|resource| doc.resolve(resource).as_dict().cloned()).unwrap_or_default();
     let (mut fonts, mut metrics) = page_font_metrics(doc, &res, block, lines);
-    let (dx, dy, width) = paragraph_geometry(doc, &p, block, style)?;
+    let crop = source.crop(p.crop(doc));
+    let (dx, dy, width) = paragraph_geometry(crop, block, style)?;
     let prepared = CharacterPreparation {
         doc,
         first,
@@ -1044,8 +1142,12 @@ pub(crate) fn rewrite_styled_block(
     .prepare()?;
     let chars = prepared.values;
     let substituted = prepared.substituted;
-    let size_of = |source: &TextLine, index: usize| {
-        overrides.get(&index).and_then(|r| r.size).or(style.size).unwrap_or(source.size).max(0.1) / source.origin.k.max(1e-6)
+    let fits = prepared.fits;
+    // BailanCraft: a chosen size is that size; otherwise a stand-in's letters are as tall as the source's.
+    let size_of = |source: &TextLine, item: &StyledChar| {
+        let chosen = overrides.get(&item.1).and_then(|r| r.size).or(style.size);
+        let points = chosen.unwrap_or_else(|| source.size * fits.get(&source.font, &item.2));
+        points.max(0.1) / source.origin.k.max(1e-6)
     };
     // A source run may carry TJ kerning/justification that is absent from its text state.
     // Keep its measured advance when rebuilding the run instead of making it wrap on entry.
@@ -1063,14 +1165,14 @@ pub(crate) fn rewrite_styled_block(
         spaces.borrow_mut().insert(name.to_owned(), w);
         w
     };
-    let calibration = calibration_factors(lines, &metrics, style, &overrides, space_of);
+    let calibration = calibration_factors(source.calibrated(), &metrics, style, &overrides, space_of);
     let advance = |item: &(char, usize, String)| -> f64 {
         let source = lines.get(item.1).unwrap_or(first);
         let Some(m) = metrics.get(&item.2) else { return 0.0 };
         source_width(
             m,
             &item.0.to_string(),
-            size_of(source, item.1),
+            size_of(source, item),
             space_of(&item.2, m),
             run_char_spacing(&overrides, style, source, item.1),
             source.origin.state.word_spacing,
@@ -1086,11 +1188,11 @@ pub(crate) fn rewrite_styled_block(
             let end = segment_end(items, at);
             let segment = items.get(at..end).unwrap_or_default();
             let string: String = segment.iter().map(|v| v.0).collect();
-            if let Some((_, shaped, _)) = shape_source(doc, &fonts, &item.2, &string)? {
+            if let Some(ShapedText { run: shaped, fit, .. }) = shape_source(doc, &fonts, &item.2, &string, &fits)? {
                 let source = lines.get(item.1).unwrap_or(first);
                 let scale = run_scale(&overrides, style, source, item.1);
                 let spacing = run_char_spacing(&overrides, style, source, item.1);
-                width += (shaped.advance * size_of(source, item.1)
+                width += (shaped.advance * size_of(source, item) * fit
                     + spacing * string.chars().count() as f64
                     + source.origin.state.word_spacing * string.matches(' ').count() as f64)
                     * scale
@@ -1107,7 +1209,7 @@ pub(crate) fn rewrite_styled_block(
     // a one-row paragraph does.
     let (rows, row_ranges, row_lines, row_soft, row_gap) = {
         let wrapped = wrap_styled_rows(&chars, width, measure)?;
-        let wide = (p.crop(doc)[2] - 36.0 - (block.rect[0] + dx)).max(width);
+        let wide = (crop[2] - 36.0 - (block.rect[0] + dx)).max(width);
         if style.width.is_none() && wrapped.0.len() > block.rows.len() && wide > width && rows_land_on_text(block, lines, dy, wrapped.0.len()) {
             wrap_styled_rows(&chars, wide, measure)?
         } else {
@@ -1143,7 +1245,7 @@ pub(crate) fn rewrite_styled_block(
     let at = if split { start } else { o.bt_op };
     validate_contextual_rows(&rows, &kept)?;
     let measured: Vec<_> = rows.iter().map(|row| measure(row)).collect::<Result<_, _>>()?;
-    let shaped = prepare_shaped_rows(doc, &fonts, &rows, &kept, advance)?;
+    let shaped = prepare_shaped_rows(doc, &fonts, &rows, &kept, &fits, advance)?;
     let ShapedRows { runs: shaped_runs, advances: segment_advances } = shaped;
     let glyph_resources = embed_shaped_resources(doc, &mut fonts, &shaped_runs)?;
     let n = pdfcraft_content::num;
@@ -1154,14 +1256,13 @@ pub(crate) fn rewrite_styled_block(
         .ok_or_else(|| EditError::Invalid("the paragraph is drawn in a space it cannot be edited in".into()))?;
     let (tx, ty) = back.apply(dx, dy);
     block_ops.push(Op::new("cm", vec![n(1.0), n(0.0), n(0.0), n(1.0), n(tx), n(ty)]));
-    let run_ctm = Matrix([1.0, 0.0, 0.0, 1.0, tx, ty]).then(&Matrix(o.ctm)).0;
+    let run_ctm = source.user_ctm(Matrix([1.0, 0.0, 0.0, 1.0, tx, ty]).then(&Matrix(o.ctm)).0);
     // A new row can land one leading above the next paragraph and look like the same
     // paragraph. When every row is in this rewrite, a paragraph marker keeps them in one
     // scope so the neighbour stays out (#2517). A row left in the source stream cannot share
     // that marker, so it is omitted and geometry groups those rows as before.
     let marked = kept.iter().all(|row| !*row);
     push_whole_paragraph_marker(&mut block_ops, marked, "BMC");
-    let crop = p.crop(doc);
     let centered = is_centred(block, lines, (crop[0] + crop[2]) / 2.0, first.size);
     let source_leading = block
         .rows
@@ -1183,8 +1284,9 @@ pub(crate) fn rewrite_styled_block(
     let widest = measured.iter().copied().fold(width, f64::max);
     // This path lays rows out along user-space baselines, so the paragraph is upright here.
     let reach = crate::Reach { rect: block.rect, offset: [dx, dy], width: widest, rows: rows.len(), pitch, upright: true };
+    let reach = source.reach(&reach);
     // BailanCraft: or when the spot is clipped smaller than the paragraph (Word clips each line).
-    let over = crate::revealed_under_paint(doc, page, block.invisible, reach.bounds(), &ops, at) || crate::clipped_out(&ops, at, reach.bounds());
+    let over = crate::revealed_under_paint(doc, page, block.invisible, reach, &ops, at) || crate::clipped_out(&ops, at, reach);
     let initial = TextState::initial();
     let drawn_from = if over { &initial } else { after };
     let mut baseline = first.origin.baseline;
@@ -1227,7 +1329,7 @@ pub(crate) fn rewrite_styled_block(
             let string: String = segment.iter().map(|c| c.0).collect();
             let m = metrics.get(&item.2).ok_or_else(|| EditError::Invalid("the paragraph font is missing".into()))?;
             let mut state = source.origin.state.clone();
-            state.font = Some((item.2.clone(), size_of(source, item.1)));
+            state.font = Some((item.2.clone(), size_of(source, item)));
             if let Some(c) = overrides.get(&item.1).and_then(|r| r.char_spacing).or(style.char_spacing) {
                 state.char_spacing = c / source.origin.k.max(1e-6);
             }
@@ -1251,18 +1353,18 @@ pub(crate) fn rewrite_styled_block(
             // drawn in: a `gs` has no inverse, so one run's ExtGState would stay for the next.
             block_ops.push(Op::new("q", vec![]));
             block_ops.extend(state.paint_ops(drawn_from, run_ctm));
-            if let Some((_, shaped, _)) = shaped_runs.get(&(row_index, pos)) {
+            if let Some(ShapedText { run: shaped, fit, .. }) = shaped_runs.get(&(row_index, pos)) {
                 let resource = glyph_resources.get(&(row_index, pos)).ok_or_else(|| EditError::Invalid("shaped font is missing".into()))?;
                 let mut properties = Dict::new();
                 properties.set(b"ActualText".to_vec(), Object::String(PdfString::text(&string)));
                 block_ops.push(Op::new("BDC", vec![Object::name("Span"), Object::Dict(properties)]));
-                state.font = Some((resource.clone(), size_of(source, item.1)));
+                let size = size_of(source, item) * fit;
+                state.font = Some((resource.clone(), size));
                 // One text object for the run: each glyph is placed where shaping put it by a TJ
                 // adjustment from where the glyph before it ends (its advance in the embedded
                 // font's widths), and raised by the text rise for a mark set above or below
                 // (ISO 32000-1 §9.4.3, §9.3.7). Font-program codes are separate from Unicode;
                 // ToUnicode and ActualText keep the logical text.
-                let size = size_of(source, item.1);
                 let per_unit = 1000.0 / size;
                 if !per_unit.is_finite() {
                     return Err(EditError::Invalid("the shaped text has no size".into()));
@@ -1319,7 +1421,7 @@ pub(crate) fn rewrite_styled_block(
                 block_ops.extend(source_show(
                     m,
                     &string,
-                    size_of(source, item.1),
+                    size_of(source, item),
                     spaces.borrow().get(&item.2).copied().unwrap_or_else(|| source_space(doc, &fonts, m)),
                     state.char_spacing,
                     state.word_spacing,
@@ -1328,7 +1430,7 @@ pub(crate) fn rewrite_styled_block(
             }
             if underlines.get(&item.1).copied().or(style.underline) == Some(true) {
                 let [r, g, b] = overrides.get(&item.1).and_then(|r| r.color).or(style.color).unwrap_or(source.color);
-                let underline_size = size_of(source, item.1) * source.origin.k;
+                let underline_size = size_of(source, item) * source.origin.k;
                 let (x0, y0) = back.apply(x - o.ctm[4], baseline - o.ctm[5] - underline_size * 0.12);
                 let (x1, y1) = back.apply(x + segment_width - o.ctm[4], baseline - o.ctm[5] - underline_size * 0.12);
                 block_ops.push(Op::new("RG", vec![n(r), n(g), n(b)]));
@@ -1363,7 +1465,7 @@ pub(crate) fn rewrite_styled_block(
         d.set(b"Contents".to_vec(), contents);
         d.set(b"Resources".to_vec(), Object::Dict(res));
     })?;
-    crate::draw_on_top(doc, &p, o.ctm, &on_top)?;
+    crate::draw_on_top(doc, &p, source.user_ctm(o.ctm), &on_top)?;
     Ok(LineEdit { substituted })
 }
 

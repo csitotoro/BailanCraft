@@ -661,6 +661,8 @@ impl eframe::App for PdfCraftApp {
         }
         self.poll_export();
         self.auto_ocr_scanned_page();
+        // BailanCraft: a scan waiting to be read as Thai is looked at again once Tesseract is found.
+        workflows::ocr_ui::keep_asking_while_probing(ctx);
         self.poll_ocr();
         self.poll_optimize();
         self.poll_scan_clean();

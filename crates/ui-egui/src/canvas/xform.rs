@@ -20,6 +20,18 @@ impl DocView {
     pub fn page_xform(&self, page: usize) -> Option<PageXform> {
         self.screen_xforms.iter().find(|(p, _)| *p == page).map(|(_, xf)| *xf)
     }
+
+    /// BailanCraft: when the middle of `page` is scrolled or zoomed off the screen, the middle of the
+    /// part that shows, in points from the bottom left of the displayed page.
+    pub(crate) fn middle_in_view(&self, page: usize) -> Option<[f64; 2]> {
+        let xf = self.page_xform(page)?;
+        let shown = xf.rect.intersect(self.viewport_rect());
+        if !shown.is_positive() || shown.contains(xf.rect.center()) {
+            return None;
+        }
+        let (x, y) = xf.screen_to_view(shown.center());
+        Some([f64::from(x), f64::from(xf.ph - y)])
+    }
 }
 
 /// `r` moved so its corner lies on a whole physical pixel, so that a raster drawn from there

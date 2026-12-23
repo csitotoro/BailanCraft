@@ -1065,7 +1065,13 @@ impl crate::PdfCraftApp {
         let page = self.views[i].current;
         let before_img = self.session.get(id).map_or(0, |d| d.page_images(page).len());
         let before_added = self.session.get(id).map_or(0, |d| d.added().iter().filter(|a| a.page == page).count());
-        if self.apply_edit(Edit::AddImage { page, rect: None, name, bytes: std::sync::Arc::new(bytes) }) {
+        // BailanCraft: where it can be seen. In the middle of a page zoomed in on elsewhere, it
+        // looked as if nothing had been added.
+        let rect = self.views[i].middle_in_view(page).and_then(|middle| {
+            let page = self.session.get(id)?.info.pages.get(page)?;
+            picture_box([f64::from(page.width), f64::from(page.height)], pdfcraft_engine::picture_size(&name, &bytes)?, middle)
+        });
+        if self.apply_edit(Edit::AddImage { page, rect, name, bytes: std::sync::Arc::new(bytes) }) {
             self.views[i].content.selected = Some((page, before_added));
             self.views[i].content.select_added = Some((page, before_added));
             self.views[i].image_selection = Some(crate::edit_text_ui::ImageSelection::at(page, before_img));
@@ -1262,6 +1268,17 @@ impl crate::PdfCraftApp {
             false
         }
     }
+}
+
+/// BailanCraft: the box for a picture of `size` around `middle` of a page: its own size, at most
+/// four fifths of the page as the engine places one, and all on the page.
+fn picture_box(page: [f64; 2], size: (f64, f64), middle: [f64; 2]) -> Option<[f64; 4]> {
+    let k = (page[0] * 0.8 / size.0).min(page[1] * 0.8 / size.1).min(1.0);
+    let (w, h) = (size.0 * k, size.1 * k);
+    let x = (middle[0] - w / 2.0).min(page[0] - w).max(0.0);
+    let y = (middle[1] - h / 2.0).min(page[1] - h).max(0.0);
+    let rect = [x, y, x + w, y + h];
+    (w > 0.0 && h > 0.0 && rect.iter().all(|v| v.is_finite())).then_some(rect)
 }
 
 /// What the image tools ask for.

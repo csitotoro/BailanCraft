@@ -1510,3 +1510,106 @@ fn rail_page_and_zoom_fields_match_and_fit_the_rail() {
         assert!((r.center().x - rail.center().x).abs() < 1.0, "{r:?} is off the rail's centre ({rail:?})");
     }
 }
+
+/// BailanCraft: a picture added while the middle of the page is off the screen lands in the part
+/// that shows. It went to the middle of the page, where it couldn't be seen.
+#[test]
+fn an_image_added_to_a_zoomed_page_is_in_view() {
+    let mut h = harness();
+    h.state_mut().set_option("zoom", "600").unwrap();
+    h.run_steps(2);
+    h.state_mut().views[0].go_to_page(0);
+    crate::support::settle(&mut h);
+    let mut png = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png, 30, 20);
+        enc.set_color(png::ColorType::Rgb);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&[90u8; 1800]).unwrap();
+    }
+    let view = &h.state().views[0];
+    let (page, viewport) = (view.page_screen_rect(0).unwrap(), view.viewport_rect());
+    assert!(!viewport.contains(page.center()), "the middle is off screen: {page:?} in {viewport:?}");
+    h.state_mut().add_image("logo.png".into(), png);
+    h.run_steps(3);
+    let rect = added(&h)[0].content.rect();
+    assert!((rect[2] - rect[0] - 30.0).abs() < 1e-6 && (rect[3] - rect[1] - 20.0).abs() < 1e-6, "{rect:?}");
+    let shown = item_on_screen(&h, rect);
+    assert!(h.state().views[0].viewport_rect().contains_rect(shown), "{shown:?} in {viewport:?}");
+}
+
+/// BailanCraft: a page showing "Total 1234" in a subset whose letters are two thirds as tall for
+/// their size as the interface's, as TH Sarabun's and Angsana New's are.
+fn small_letters_page() -> Vec<u8> {
+    use pdfcraft_cos::{Dict, Document, ObjRef, Object, Stream};
+    let mut program = pdfcraft_fonts::INTER_REGULAR.to_vec();
+    let tables = usize::from(u16::from_be_bytes([program[4], program[5]]));
+    let head = (0..tables).map(|i| 12 + i * 16).find(|at| &program[*at..*at + 4] == b"head").unwrap();
+    let head = u32::from_be_bytes(program[head + 8..head + 12].try_into().unwrap()) as usize;
+    let em = u16::from_be_bytes([program[head + 18], program[head + 19]]) / 2 * 3;
+    program[head + 18..head + 20].copy_from_slice(&em.to_be_bytes());
+    let text = "Total 1234";
+    let mut glyphs: Vec<(String, _)> = Vec::new();
+    for c in text.chars() {
+        if !glyphs.iter().any(|(shown, _)| shown.chars().eq([c])) {
+            glyphs.push((c.to_string(), pdfcraft_fonts::source_shaping::shape(&program, c.encode_utf8(&mut [0; 4])).unwrap().glyphs[0].id));
+        }
+    }
+    let shown: String = text.chars().map(|c| format!("{:04X}", glyphs.iter().position(|(shown, _)| shown.chars().eq([c])).unwrap() + 1)).collect();
+    let mut doc = Document::open(include_bytes!("../data/form.pdf").to_vec().into()).unwrap();
+    let page = pdfcraft_model::pages(&doc)[0].clone();
+    let mut fonts = Dict::new();
+    let name = pdfcraft_fonts::embedding::embed_mapping(&mut doc, &mut fonts, &program, "SmallLetters", &glyphs).unwrap();
+    let mut font = doc.dict(fonts.get(name.as_bytes()).unwrap()).unwrap();
+    font.set(b"BaseFont".to_vec(), Object::name("ABCDEF+SmallLetters"));
+    let mut fonts = Dict::new();
+    fonts.set(b"Small".to_vec(), Object::Dict(font));
+    let mut resources = Dict::new();
+    resources.set(b"Font".to_vec(), Object::Dict(fonts));
+    let contents: ObjRef = doc.add(Object::Stream(Stream::flate(Dict::new(), format!("BT /Small 24 Tf 40 200 Td <{shown}> Tj ET").as_bytes())));
+    doc.update_dict(page.obj, |d| {
+        d.set(b"Resources".to_vec(), Object::Dict(resources));
+        d.set(b"Contents".to_vec(), Object::Ref(contents));
+        d.set(b"Annots".to_vec(), Object::Array(Vec::new()));
+    })
+    .unwrap();
+    pdfcraft_cos::write_incremental(&doc, &Default::default()).unwrap()
+}
+
+/// BailanCraft: letters a small-lettered font lacks were typed in the interface's font at the same
+/// point size, half as large again as the ones beside them, though the applied edit fitted them.
+#[test]
+fn letters_a_subset_lacks_are_typed_as_tall_as_the_rest() {
+    if pdfcraft_fonts::thai_draw::static_thai_face().is_none() {
+        return; // built without craft-fonts
+    }
+    let mut h = harness_bytes(small_letters_page());
+    assert!(h.state_mut().execute("edit.edit_text"));
+    crate::support::settle(&mut h);
+    let r = h.state().session.get(h.state().views[0].id).unwrap().text_blocks(0)[0].rect;
+    let page = h.state().views[0].page_screen_rect(0).unwrap();
+    let k = page.width() / 300.0;
+    let p = pos2(page.left() + (r[0] as f32 + 8.0) * k, page.bottom() - ((r[1] + r[3]) / 2.0) as f32 * k);
+    click(&mut h, p);
+    h.run_steps(6);
+    assert!(h.state().views[0].line_editor.is_some());
+    h.key_press(egui::Key::End);
+    h.run_steps(2);
+    h.event(egui::Event::Text("กข".into()));
+    crate::support::settle(&mut h);
+    let heights: Vec<(char, f32)> = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Total 1234กข" => {
+                Some(t.galley.rows[0].glyphs.iter().map(|g| (g.chr, g.uv_rect.size.y)).collect())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let of = |c| heights.iter().find(|(shown, _)| *shown == c).unwrap().1;
+    // KO KAI is about four fifths as tall as a digit of its size; it was taller than these.
+    let share = of('ก') / of('2');
+    assert!((0.7..0.95).contains(&share), "{share} {heights:?}");
+}

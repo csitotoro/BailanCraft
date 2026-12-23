@@ -181,6 +181,26 @@ pub fn width(line: &str, size: f64, latin: impl Fn(&str, f64) -> f64) -> f64 {
     total
 }
 
+/// The lowest and highest point the ink of `text` reaches, in em from the baseline, in the Thai
+/// face (which has Latin, digits and punctuation too). `None` without the face, for a character it
+/// lacks and for text without ink.
+pub fn ink_extent(text: &str) -> Option<[f64; 2]> {
+    use skrifa::MetadataProvider as _;
+    let bytes = static_thai_face()?;
+    let shaped = crate::source_shaping::shape(bytes, text).ok()?;
+    let face = skrifa::FontRef::new(bytes).ok()?;
+    let metrics = face.glyph_metrics(skrifa::instance::Size::new(1.0), skrifa::instance::LocationRef::default());
+    let [low, high] = shaped
+        .glyphs
+        .iter()
+        .filter_map(|glyph| Some((glyph.position[1], metrics.bounds(glyph.id)?)))
+        .filter(|(_, bounds)| bounds.y_max > bounds.y_min)
+        .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], (rise, bounds)| {
+            [low.min(rise + f64::from(bounds.y_min)), high.max(rise + f64::from(bounds.y_max))]
+        });
+    (low.is_finite() && high > low).then_some([low, high])
+}
+
 /// The first character of `text` that would still come out as `?`: neither Thai the face has nor
 /// a character `latin_ok` says the Latin font holds. Line breaks don't count.
 pub fn first_undrawable(text: &str, latin_ok: impl Fn(char) -> bool) -> Option<char> {

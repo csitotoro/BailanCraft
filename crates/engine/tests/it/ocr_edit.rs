@@ -23,11 +23,16 @@ fn scanned() -> (Session, pdfcraft_engine::DocId) {
 }
 
 fn scanned_with(words: Vec<PlacedWord>) -> (Session, pdfcraft_engine::DocId) {
+    scanned_ink(WORD, words)
+}
+
+/// The same scan with its ink at `word`.
+fn scanned_ink(word: [u32; 4], words: Vec<PlacedWord>) -> (Session, pdfcraft_engine::DocId) {
     let (w, h) = (200u32, 100u32);
     let mut rgba = Vec::new();
     for y in 0..h {
         for x in 0..w {
-            let ink = (WORD[0]..WORD[2]).contains(&x) && (WORD[1]..WORD[3]).contains(&y);
+            let ink = (word[0]..word[2]).contains(&x) && (word[1]..word[3]).contains(&y);
             rgba.extend(if ink { INK } else { PAPER });
             rgba.push(255);
         }
@@ -41,12 +46,16 @@ fn scanned_with(words: Vec<PlacedWord>) -> (Session, pdfcraft_engine::DocId) {
 }
 
 fn word_pixels(s: &Session, id: pdfcraft_engine::DocId) -> Vec<[u8; 3]> {
+    pixels_in(s, id, WORD)
+}
+
+fn pixels_in(s: &Session, id: pdfcraft_engine::DocId, word: [u32; 4]) -> Vec<[u8; 3]> {
     let doc = s.get(id).unwrap();
     let out = PageRenderer::new(doc.bytes.clone(), Default::default()).render(RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(out.error.is_none(), "{:?}", out.error);
     let mut px = Vec::new();
-    for y in WORD[1] + 2..WORD[3] - 2 {
-        for x in WORD[0] + 2..WORD[2] - 2 {
+    for y in word[1] + 2..word[3] - 2 {
+        for x in word[0] + 2..word[2] - 2 {
             let i = ((y * out.width + x) * 4) as usize;
             px.push([out.rgba[i], out.rgba[i + 1], out.rgba[i + 2]]);
         }
@@ -409,4 +418,100 @@ fn a_soft_mask_selected_before_a_cm_stays_put_when_the_edit_is_lifted() {
         let ink = |s: &Session, id| word_pixels(s, id).iter().filter(|p| near(**p, INK)).count();
         assert_eq!(ink(&s, id), ink(&plain, plain_id), "{edit:?}: the mask does not hide the new text");
     }
+}
+
+/// BailanCraft: a scanned word in a box 60 along its line and 20 across it, running down the page.
+/// The word beside it starts at the same edge, so it is not taken for a centred title.
+const TURNED_WORD: [u32; 4] = [40, 10, 60, 70];
+
+/// BailanCraft: a scan with Thai on it, whose words are written in a searchable font without
+/// glyphs. `turned`: the page is written sideways, as a copier does before it sets `/Rotate`, so
+/// the words run down the page.
+fn thai_scan(turned: bool, text: &str) -> (Session, pdfcraft_engine::DocId) {
+    let word = |text: &str, x: f64, y: f64, along: f64| {
+        let (across, up) = if turned { ([0.0, -along], [20.0, 0.0]) } else { ([along, 0.0], [0.0, 20.0]) };
+        PlacedWord { text: text.into(), origin: [x, y], across, up, confidence: None, source: "tesseract".into() }
+    };
+    if turned {
+        scanned_ink(TURNED_WORD, vec![word(text, 40.0, 90.0, 60.0), word("ไทย", 140.0, 90.0, 30.0)])
+    } else {
+        scanned_with(vec![word(text, 40.0, 40.0, 60.0), word("ไทย", 140.0, 5.0, 40.0)])
+    }
+}
+
+/// Edits the scanned word to `new`; gives the paragraph's box before and after.
+fn edit_thai_scan(turned: bool, old: &str, new: &str) -> (Session, pdfcraft_engine::DocId, [f64; 4], [f64; 4]) {
+    let (mut s, id) = thai_scan(turned, old);
+    let blocks = s.get(id).unwrap().text_blocks(0);
+    let at = blocks.iter().position(|b| b.text == old).unwrap();
+    let before = blocks[at].rect;
+    s.apply(id, Edit::EditTextBlock { page: 0, block: at, text: new.into(), style: Default::default() }).unwrap();
+    let blocks = s.get(id).unwrap().text_blocks(0);
+    let after = blocks.iter().find(|b| b.text == new).unwrap_or_else(|| panic!("{new} in {:?}", texts(&s, id)));
+    assert!(!after.invisible);
+    assert!(blocks.iter().any(|b| b.text == "ไทย" && b.invisible), "the other word is left alone");
+    let after = after.rect;
+    (s, id, before, after)
+}
+
+/// BailanCraft: digits found on a Thai page were rewritten in the page's searchable font, which
+/// draws nothing: the scanned number was covered and the new one never showed.
+#[test]
+fn an_edited_number_on_a_thai_scan_shows() {
+    for turned in [false, true] {
+        let (s, id, ..) = edit_thai_scan(turned, "1,234", "4,321");
+        let px = pixels_in(&s, id, if turned { TURNED_WORD } else { WORD });
+        let ink = px.iter().filter(|p| near(**p, INK)).count();
+        let paper = px.iter().filter(|p| near(**p, PAPER)).count();
+        assert!(ink * 100 > px.len() * 2, "turned {turned}: the new number shows: {ink} of {}", px.len());
+        assert!(paper * 10 > px.len() * 4, "turned {turned}: the scanned number is covered: {paper} of {}", px.len());
+    }
+}
+
+/// BailanCraft: Thai rewritten over a scan keeps the shape of its letters. It was squeezed by the
+/// searchable font's widths (an em for every character, marks included), and on a page written
+/// sideways it wasn't drawn at all.
+#[test]
+fn edited_thai_on_a_scan_is_not_squeezed() {
+    if !pdfcraft_fonts::thai_draw::available() {
+        return;
+    }
+    let natural = |text: &str| pdfcraft_fonts::thai_draw::width(text, 1.0, |_, _| 0.0);
+    for turned in [false, true] {
+        let (s, id, before, after) = edit_thai_scan(turned, "ภาษีซื้อ", "ภาษีซื้อที่");
+        // Along and across the lines.
+        let size = |r: [f64; 4]| if turned { (r[3] - r[1], r[2] - r[0]) } else { (r[2] - r[0], r[3] - r[1]) };
+        let ((old, _), (new, tall)) = (size(before), size(after));
+        // As wide as the letters are at one size, which made the old word fill its box.
+        let em = new / natural("ภาษีซื้อที่");
+        assert!((em - old / natural("ภาษีซื้อ")).abs() < em * 0.05, "turned {turned}: {before:?} became {after:?}");
+        assert!(tall < em * 2.0, "turned {turned}: letters {em} wide are {tall} tall");
+        // It starts where the scanned word does, and runs the same way.
+        let start = |r: [f64; 4]| if turned { r[3] } else { r[0] };
+        assert!((start(before) - start(after)).abs() < 1.0, "turned {turned}: {before:?} became {after:?}");
+        let doc = s.get(id).unwrap();
+        let rotation = doc.text_blocks(0).iter().find(|b| !b.invisible).unwrap().rotation;
+        assert!((rotation - if turned { -90.0 } else { 0.0 }).abs() < 0.01, "{rotation}");
+    }
+}
+
+/// BailanCraft: a phrase of several words on a page written sideways stays one line when it is
+/// edited. It wrapped at its old width, onto the row beneath.
+#[test]
+fn an_edited_phrase_on_a_sideways_scan_stays_one_line() {
+    let word = |text: &str, y: f64, along: f64| PlacedWord {
+        text: text.into(),
+        origin: [40.0, y],
+        across: [0.0, -along],
+        up: [10.0, 0.0],
+        confidence: None,
+        source: "ocrs".into(),
+    };
+    let (mut s, id) = scanned_ink([40, 5, 50, 40], vec![word("24", 95.0, 11.0), word("399.228", 81.0, 30.0)]);
+    assert_eq!(texts(&s, id), ["24 399.228"]);
+    edit_block(&mut s, id, 0, "24 399.228 99");
+    let blocks = s.get(id).unwrap().text_blocks(0);
+    let edited = blocks.iter().find(|b| !b.invisible).unwrap();
+    assert_eq!((edited.text.as_str(), edited.rows.len()), ("24 399.228 99", 1));
+    assert!((edited.rotation + 90.0).abs() < 0.01 && (edited.rect[3] - 95.0).abs() < 1.0, "{edited:?}");
 }

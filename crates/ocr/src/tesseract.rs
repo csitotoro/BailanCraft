@@ -491,23 +491,163 @@ impl Recognizer for TesseractCli {
             set_private(&mut f);
             f.write_all(&png).map_err(|e| OcrError::Process(format!("writing the image failed: {e}")))?;
         }
-        // BailanCraft: Thai is read with the Thai data alone. "tha+eng" reads English words
-        // right but turns short Thai words into Latin letters ("ใจดี" → "ad"), and Thai text is
-        // what this fork must get right; English words in a Thai page may come out wrong.
         // Fixed argv, no shell: tesseract <png> stdout -l <lang> tsv.
-        let tsv = self.run(&[&png_path.to_string_lossy(), "stdout", "-l", lang, "tsv"], self.timeout, self.max_output)?;
-        let (mut lines, truncated) = parse_tsv_bounded(&tsv);
-        if truncated {
-            return Err(OcrError::Recognize(format!("the {MAX_WORDS}-word limit was exceeded; the incomplete reading was rejected")));
-        }
-        if lang.starts_with("tha") {
-            for line in &mut lines {
-                compose_sara_am(&mut line.words);
-                join_thai_fragments(&mut line.words);
+        let read = |lang: &str| -> Result<Vec<Line>, OcrError> {
+            let tsv = self.run(&[&png_path.to_string_lossy(), "stdout", "-l", lang, "tsv"], self.timeout, self.max_output)?;
+            let (lines, truncated) = parse_tsv_bounded(&tsv);
+            if truncated {
+                return Err(OcrError::Recognize(format!("the {MAX_WORDS}-word limit was exceeded; the incomplete reading was rejected")));
             }
+            Ok(lines)
+        };
+        if lang != "tha" {
+            return read(lang);
+        }
+        // BailanCraft: Thai documents have English in them. The Thai data alone reads "Company" as
+        // Thai letters; "tha+eng" reads it right but turns short Thai words into Latin letters
+        // ("ใจดี" → "ad"). The page is read both ways and each word taken from the surer reading.
+        let mut lines = if self.languages().iter().any(|(code, _)| code == "eng") {
+            let (thai, mixed) = std::thread::scope(|s| {
+                let mixed = s.spawn(|| read("tha+eng"));
+                (read("tha"), mixed.join())
+            });
+            match mixed {
+                Ok(Ok(mixed)) => surer_words(thai?, mixed),
+                _ => thai?,
+            }
+        } else {
+            read(lang)?
+        };
+        for line in &mut lines {
+            compose_sara_am(&mut line.words);
+            join_thai_fragments(&mut line.words);
         }
         Ok(lines)
     }
+}
+
+fn is_thai(c: char) -> bool {
+    matches!(u32::from(c), 0x0E00..=0x0E7F)
+}
+
+/// BailanCraft: a page read with the Thai data alone (`thai`) and with the English data too
+/// (`mixed`), as one reading: the Thai one, with the Latin words and numbers of the mixed one in
+/// place of what the Thai data made of them, wherever Tesseract was surer of them. A page with
+/// hardly any Thai is the mixed reading.
+fn surer_words(mut thai: Vec<Line>, mixed: Vec<Line>) -> Vec<Line> {
+    let letters = || mixed.iter().flat_map(|l| &l.words).flat_map(|w| w.text.chars()).filter(|c| c.is_alphabetic());
+    let (all, in_thai) = (letters().count(), letters().filter(|c| is_thai(*c)).count());
+    if all > 0 && in_thai.saturating_mul(50) < all {
+        return mixed;
+    }
+    // Words of the two readings that lie on one another belong together, however each one split
+    // the text: `owner` gives each word of the mixed reading its group.
+    let words: Vec<super::Word> = mixed.into_iter().flat_map(|l| l.words).collect();
+    let mut owner: Vec<usize> = (0..words.len()).collect();
+    let mut under: Vec<Vec<(usize, usize)>> = vec![Vec::new(); words.len()];
+    for (l, line) in thai.iter().enumerate() {
+        for (i, read) in line.words.iter().enumerate() {
+            let mut first = None;
+            for (w, word) in words.iter().enumerate() {
+                if !on_one_another(word.rect, read.rect) {
+                    continue;
+                }
+                match (first, owner.get(w).copied()) {
+                    (None, Some(group)) => {
+                        first = Some(group);
+                        if let Some(under) = under.get_mut(group) {
+                            under.push((l, i));
+                        }
+                    }
+                    (Some(group), Some(joined)) if joined != group => {
+                        owner.iter_mut().filter(|o| **o == joined).for_each(|o| *o = group);
+                        let moved = under.get_mut(joined).map(std::mem::take).unwrap_or_default();
+                        if let Some(under) = under.get_mut(group) {
+                            under.extend(moved);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let grouped: std::collections::HashSet<(usize, usize)> = under.iter().flatten().copied().collect();
+    let mut placed: Vec<(usize, usize, Vec<super::Word>)> = Vec::new();
+    let mut gone: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    for (group, under) in under.iter().enumerate().filter(|(_, under)| !under.is_empty()) {
+        let new: Vec<&super::Word> = words.iter().zip(&owner).filter(|(_, o)| **o == group).map(|(w, _)| w).collect();
+        let old: Vec<&super::Word> = under.iter().filter_map(|(l, i)| thai.get(*l)?.words.get(*i)).collect();
+        if !surer(&new, &old) {
+            continue;
+        }
+        let Some((l, i)) = under.iter().min().copied() else { continue };
+        let mut new: Vec<super::Word> = new.into_iter().cloned().collect();
+        new.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+        gone.extend(under.iter().copied());
+        // What the Thai data saw at the edges of these words, where the mixed reading saw nothing,
+        // is a piece of them.
+        for (l, line) in thai.iter().enumerate() {
+            for (i, piece) in line.words.iter().enumerate() {
+                if !grouped.contains(&(l, i)) && new.iter().any(|word| touches(word.rect, piece.rect)) {
+                    gone.insert((l, i));
+                }
+            }
+        }
+        placed.push((l, i, new));
+    }
+    for (l, line) in thai.iter_mut().enumerate() {
+        let old = std::mem::take(&mut line.words);
+        for (i, word) in old.into_iter().enumerate() {
+            for (_, _, new) in placed.iter_mut().filter(|(pl, pi, _)| (*pl, *pi) == (l, i)) {
+                line.words.append(new);
+            }
+            if !gone.contains(&(l, i)) {
+                line.words.push(word);
+            }
+        }
+    }
+    thai.retain(|line| !line.words.is_empty());
+    thai
+}
+
+/// Whether two boxes share at least half of the smaller one.
+fn on_one_another(a: [f32; 4], b: [f32; 4]) -> bool {
+    let area = |r: [f32; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+    let shared = area([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]);
+    shared > 0.0 && shared * 2.0 >= area(a).min(area(b))
+}
+
+/// Whether two boxes on one row overlap at all.
+fn touches(a: [f32; 4], b: [f32; 4]) -> bool {
+    let height = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+    a[2].min(b[2]) > a[0].max(b[0]) && height * 2.0 >= (a[3] - a[1]).min(b[3] - b[1])
+}
+
+/// Whether `new`, words read with the English data, reads better than `old`, what the Thai data
+/// made of the same spot. Only for Latin words and numbers: Thai is the Thai data's. A number
+/// whose digits differ must be read very surely: a wrong digit doesn't show, a stray letter does.
+fn surer(new: &[&super::Word], old: &[&super::Word]) -> bool {
+    let text = |words: &[&super::Word]| words.iter().map(|w| w.text.as_str()).collect::<String>();
+    let sure = |words: &[&super::Word]| {
+        let (sum, count) = words.iter().fold((0.0_f32, 0.0_f32), |(sum, count), w| {
+            let n = w.text.chars().count() as f32;
+            (sum + w.confidence.unwrap_or(0.0) * n, count + n)
+        });
+        if count > 0.0 { sum / count } else { 0.0 }
+    };
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    let (new_text, old_text) = (text(new), text(old));
+    if new_text.chars().any(is_thai) || !new_text.chars().any(|c| c.is_ascii_alphanumeric()) || new_text == old_text {
+        return false;
+    }
+    // A document number: "AB12345678901" read as "จ12345678901". Its digits vouch for the letters.
+    let same_digits = digits(&new_text).len() >= 4 && digits(&new_text) == digits(&old_text);
+    if same_digits && new_text.chars().any(|c| c.is_ascii_alphabetic()) && old_text.chars().any(is_thai) {
+        return sure(new) >= 50.0;
+    }
+    let least = if new_text.chars().any(|c| c.is_ascii_alphabetic()) || digits(&new_text) == digits(&old_text) { 50.0 } else { 85.0 };
+    let sureness = sure(new);
+    sureness >= least && sureness > sure(old)
 }
 
 /// BailanCraft: Tesseract's Thai data writes Sara Am as nikhahit + sara aa (ํ + า, U+0E4D U+0E32),
@@ -561,7 +701,7 @@ fn compose_sara_am(words: &mut Vec<super::Word>) {
 /// (a gap under a third of the line's height) become one word, in Tesseract's reading order,
 /// with the union of their boxes and the lowest confidence; real gaps stay word breaks.
 fn join_thai_fragments(words: &mut Vec<super::Word>) {
-    let thai = |w: &super::Word| w.text.chars().any(|c| matches!(u32::from(c), 0x0E00..=0x0E7F));
+    let thai = |w: &super::Word| w.text.chars().any(is_thai);
     let mut out: Vec<super::Word> = Vec::with_capacity(words.len());
     for w in words.drain(..) {
         if let Some(prev) = out.last_mut() {
@@ -679,6 +819,70 @@ mod tests {
             }
         }
         OcrImage::new(w, h, rgba).unwrap()
+    }
+
+    /// BailanCraft: one word as Tesseract reads it.
+    fn read(text: &str, x: [f32; 2], confidence: f32) -> super::super::Word {
+        super::super::Word { confidence: Some(confidence), ..super::super::Word::new(text, [x[0], 10.0, x[1], 30.0], "tesseract") }
+    }
+
+    fn merged(thai: Vec<super::super::Word>, mixed: Vec<super::super::Word>) -> String {
+        let lines = surer_words(vec![Line { words: thai }], vec![Line { words: mixed }]);
+        lines.iter().map(Line::text).collect::<Vec<_>>().join("\n")
+    }
+
+    /// BailanCraft: on a Thai page the English words come from the reading with the English data
+    /// and the Thai ones from the Thai data, with the sureness Tesseract gave a real page.
+    #[test]
+    fn a_thai_page_keeps_its_english_words() {
+        let thai = vec![
+            read("เลขที่", [0.0, 60.0], 93.0),
+            read("พง", [70.0, 90.0], 72.0),
+            read("งอบอห่ธ", [100.0, 150.0], 60.0),
+            read("8", [150.0, 160.0], 0.0),
+            read("1.234,567.89", [200.0, 300.0], 62.0),
+            read("บ", [310.0, 320.0], 93.0),
+            read("าท", [320.0, 340.0], 95.0),
+        ];
+        let mixed = vec![
+            read("เลขที่", [0.0, 60.0], 93.0),
+            read("RV", [70.0, 90.0], 96.0),
+            read("VOUCHER", [100.0, 160.0], 96.0),
+            read("1,234,567.89", [200.0, 300.0], 87.0),
+            read("um", [310.0, 340.0], 76.0),
+        ];
+        assert_eq!(merged(thai, mixed), "เลขที่ RV VOUCHER 1,234,567.89 บ าท");
+    }
+
+    /// BailanCraft: a piece of an English word read as a Thai letter goes with the word, and a
+    /// document number keeps its Latin letters when both readings agree on its digits.
+    #[test]
+    fn english_words_leave_no_thai_letters_behind() {
+        let thai = vec![read("อ", [66.0, 74.0], 94.0), read("หแอ6", [74.0, 110.0], 60.0), read("ไทย", [130.0, 160.0], 95.0)];
+        let mixed = vec![read("OFFICE", [70.0, 110.0], 95.0), read("ไทย", [130.0, 160.0], 95.0)];
+        assert_eq!(merged(thai, mixed), "OFFICE ไทย");
+        let thai = vec![read("อ", [60.0, 73.0], 94.0), read("หแอ6", [74.0, 110.0], 60.0), read("ไทย", [130.0, 160.0], 95.0)];
+        let mixed = vec![read("OFFICE", [70.0, 110.0], 95.0), read("ไทย", [130.0, 160.0], 95.0)];
+        assert_eq!(merged(thai, mixed), "OFFICE ไทย");
+        let thai = vec![read("เลขที่", [0.0, 60.0], 93.0), read("จ", [70.0, 80.0], 96.0), read("12345678901", [80.0, 170.0], 64.0)];
+        let mixed = vec![read("เลขที่", [0.0, 60.0], 93.0), read("AB12345678901", [70.0, 170.0], 58.0)];
+        assert_eq!(merged(thai, mixed), "เลขที่ AB12345678901");
+    }
+
+    /// BailanCraft: a number is not swapped for one with other digits on a middling reading.
+    #[test]
+    fn a_doubtful_digit_is_not_taken() {
+        let thai = |date: &str| vec![read("วันที่", [0.0, 60.0], 93.0), read(date, [70.0, 170.0], 29.0)];
+        let mixed = |date: &str| vec![read("วันที่", [0.0, 60.0], 93.0), read(date, [70.0, 170.0], 75.0)];
+        assert_eq!(merged(thai("12/03|2026"), mixed("12/00/2026")), "วันที่ 12/03|2026");
+        assert_eq!(merged(thai("12/03|2026"), mixed("12/03/2026")), "วันที่ 12/03/2026");
+    }
+
+    /// BailanCraft: a page without Thai is read with the English data throughout.
+    #[test]
+    fn an_english_page_is_the_mixed_reading() {
+        assert_eq!(merged(vec![read("๑", [0.0, 20.0], 95.0)], vec![read("as", [0.0, 20.0], 62.0)]), "as");
+        assert_eq!(merged(vec![read("ไทย", [0.0, 20.0], 95.0)], Vec::new()), "ไทย", "an empty second reading takes nothing");
     }
 
     /// The literal TSV fixture: two header rows (conf −1) and two lines of words.
