@@ -487,7 +487,9 @@ mod transport_tests {
     fn a_lingering_connection_holds_no_place_to_authenticate() {
         use std::io::{BufReader, Write};
         // A linger far longer than the checks below take, even on a loaded machine.
-        let limits = super::Limits { linger: std::time::Duration::from_secs(5), ..TEST_LIMITS };
+        // BailanCraft: and time enough to authenticate there (0.3 s ran out on a FreeBSD runner).
+        let slow = std::time::Duration::from_secs(5);
+        let limits = super::Limits { auth_deadline: slow, linger: slow, ..TEST_LIMITS };
         let (_control, client) = crate::control::attach(&egui::Context::default());
         let ep = super::serve_with(client, limits).unwrap();
         let auth = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "auth", "params": { "token": ep.token } });
@@ -516,7 +518,9 @@ mod transport_tests {
     fn only_so_many_refused_connections_linger() {
         use std::io::{BufReader, Write};
         // A linger far longer than the checks below take, even on a loaded machine.
-        let limits = super::Limits { linger: std::time::Duration::from_secs(5), max_lingering: 1, ..TEST_LIMITS };
+        // BailanCraft: and time enough to authenticate there (0.3 s ran out on a FreeBSD runner).
+        let slow = std::time::Duration::from_secs(5);
+        let limits = super::Limits { auth_deadline: slow, linger: slow, max_lingering: 1, ..TEST_LIMITS };
         let (_control, client) = crate::control::attach(&egui::Context::default());
         let ep = super::serve_with(client, limits).unwrap();
         let bad = r#"{"jsonrpc": "2.0", "id": 1, "method": "page_count"}"#;
